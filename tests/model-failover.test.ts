@@ -7,6 +7,7 @@ import { after, beforeEach, test } from "node:test";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { sql, closeDb } from "@aihot/backend/db";
+import { config } from "@aihot/backend/config";
 import { callTimeout, chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { CAPABILITIES } from "@aihot/backend/editorial/models";
 import { BudgetExceededError, failureKind, ModelOutputError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
@@ -19,7 +20,8 @@ import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 const answer = (value: string) => ({ choices: [{ message: { content: JSON.stringify({ value }) } }] });
 let primaryAnswer: () => unknown = () => answer("primary");
 let backupAnswer: () => unknown = () => answer("backup");
-const primary = await stub(() => primaryAnswer());
+const seen: string[] = [];
+const primary = await stub((_hit, req) => { seen.push(req.body); return primaryAnswer(); });
 const backup = await stub(() => backupAnswer());
 pointModels(primary.url, ["deepseek-flash", "glm-5.3-flash"]);
 pointModels(backup.url, ["qwen3.8-flash"]);
@@ -51,6 +53,28 @@ test("only the primary uses the failover window; the backup waits the normal tim
   assert.equal(callTimeout({ circuit: true, fallbackFor: "primary:key" }), normal);
   assert.equal(callTimeout({ circuit: false }), normal);
   assert.equal(callTimeout({ circuit: true, timeoutMs: 5_000 }), 5_000);
+});
+
+test("LLM_UNLIMITED_MAX_TOKENS omits max_tokens and records it in the receipt", async () => {
+  const before = config.llmUnlimitedMaxTokens;
+  try {
+    config.llmUnlimitedMaxTokens = true;
+    seen.length = 0;
+    const unlimited = await chatJson({ ...request("unlimited"), maxTokens: 1200 });
+    const body = JSON.parse(seen[0]!) as Record<string, unknown>;
+    assert.equal("max_tokens" in body, false);
+    const [row] = await sql<{ maxTokens: unknown }[]>`
+      SELECT request->'maxTokens' AS "maxTokens" FROM receipts WHERE id = ${unlimited.receiptId}`;
+    assert.equal(row!.maxTokens, null);
+
+    config.llmUnlimitedMaxTokens = false;
+    seen.length = 0;
+    await chatJson({ ...request("capped"), maxTokens: 1200 });
+    const capped = JSON.parse(seen[0]!) as Record<string, unknown>;
+    assert.equal(capped.max_tokens, 1200);
+  } finally {
+    config.llmUnlimitedMaxTokens = before;
+  }
 });
 
 test("a 503 uses the backup and a retry reuses its saved answer after the primary recovers", async () => {

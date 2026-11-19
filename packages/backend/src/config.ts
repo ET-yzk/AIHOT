@@ -53,6 +53,8 @@ export const config = {
   internalEgressAllow: (env.INTERNAL_EGRESS_ALLOW ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s !== ""),
   /** How many model requests may be in flight at once, whatever the per-minute budget allows. */
   llmMaxConcurrency: int("LLM_MAX_CONCURRENCY", 5),
+  /** true: every model call omits max_tokens and lets the model stop on its own (off by default). */
+  llmUnlimitedMaxTokens: bool("LLM_UNLIMITED_MAX_TOKENS", false),
   feishuContentPushEnabled: bool("FEISHU_CONTENT_PUSH_ENABLED", false),
   /** Readers' own subscriptions to the reports, sent to their Feishu single chats. Off unless set. */
   feishuReaderPushEnabled: bool("FEISHU_READER_PUSH_ENABLED", false),
