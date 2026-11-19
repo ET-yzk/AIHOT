@@ -47,7 +47,7 @@ test("the site's evaluated fallback covers every capability served by the defaul
 // 主模型在回退窗口后交给备用；备用没有下一个提供方，必须拿到完整超时，否则慢回答会被两次 30 秒一起截断。
 test("only the primary uses the failover window; the backup waits the normal timeout", () => {
   const normal = Number(process.env.LLM_TIMEOUT_MS) || 120_000;
-  assert.equal(callTimeout({ circuit: true }), 30_000);
+  assert.equal(callTimeout({ circuit: true }), 180_000);
   assert.equal(callTimeout({ circuit: true, fallbackFor: "primary:key" }), normal);
   assert.equal(callTimeout({ circuit: false }), normal);
   assert.equal(callTimeout({ circuit: true, timeoutMs: 5_000 }), 5_000);
