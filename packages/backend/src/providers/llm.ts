@@ -149,12 +149,19 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
 /** A call without a backup waits this long for its answer. */
 const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 120_000;
 /**
- * A call with an evaluated backup gives up sooner: the backup takes over at once, and the primary's
+ * A primary with an evaluated backup gives up sooner: the backup takes over at once, and the primary's
  * receipt stays unknown (it may be billed as well). On the steps that have a backup, 6 of about 14,000
  * answers took longer than this (99.9% came within it, the slowest in 77 s), while in an outage every
- * call held its work for the full wait before failing.
+ * call held its work for the full wait before failing. The backup itself keeps the normal wait: there
+ * is no third provider to take over, and a reasoning model can need longer than this window
+ * (production 2026-11-19: every backup was cut at 30 s and 15 requests sat unconfirmed).
  */
 const FAILOVER_TIMEOUT_MS = 30_000;
+
+/** How long one call may wait: an explicit override, the failover window for a primary with a backup, else the normal wait. */
+export function callTimeout(opts: { timeoutMs?: number; circuit: boolean; fallbackFor?: string }): number {
+  return opts.timeoutMs ?? (opts.circuit && !opts.fallbackFor ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
+}
 
 /**
  * With a backup (fallbackModel: editorial/models.ts picks one at another provider), a primary whose
@@ -187,7 +194,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   if (!baseUrl || !apiKey || !spec.model) throw new ModelUnavailableError(`Model ${opts.model} is not configured (${spec.baseUrlEnv}, ${spec.apiKeyEnv}${spec.key === "default" ? ", LLM_MODEL" : ""})`);
 
   const { request, temperature, maxTokens, userText } = requestFor(opts, spec);
-  const timeoutMs = opts.timeoutMs ?? (circuit ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
+  const timeoutMs = callTimeout({ timeoutMs: opts.timeoutMs, circuit, fallbackFor });
   let permit: CircuitPermit;
   const body: Record<string, unknown> = {
     model: spec.model,

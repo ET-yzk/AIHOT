@@ -7,7 +7,7 @@ import { after, beforeEach, test } from "node:test";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { sql, closeDb } from "@aihot/backend/db";
-import { chatJson, MODELS } from "@aihot/backend/providers/llm";
+import { callTimeout, chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { CAPABILITIES } from "@aihot/backend/editorial/models";
 import { BudgetExceededError, failureKind, ModelOutputError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
@@ -42,6 +42,15 @@ test("the site's evaluated fallback covers every capability served by the defaul
   for (const key of Object.keys(CAPABILITIES)) {
     assert.equal(preset.fallbackFor?.[key], "default", `fallback for ${key}`);
   }
+});
+
+// 主模型在回退窗口后交给备用；备用没有下一个提供方，必须拿到完整超时，否则慢回答会被两次 30 秒一起截断。
+test("only the primary uses the failover window; the backup waits the normal timeout", () => {
+  const normal = Number(process.env.LLM_TIMEOUT_MS) || 120_000;
+  assert.equal(callTimeout({ circuit: true }), 30_000);
+  assert.equal(callTimeout({ circuit: true, fallbackFor: "primary:key" }), normal);
+  assert.equal(callTimeout({ circuit: false }), normal);
+  assert.equal(callTimeout({ circuit: true, timeoutMs: 5_000 }), 5_000);
 });
 
 test("a 503 uses the backup and a retry reuses its saved answer after the primary recovers", async () => {
