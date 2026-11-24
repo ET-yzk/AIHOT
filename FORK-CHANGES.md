@@ -832,3 +832,20 @@ RegPilot 的渲染器要的是内容（导语、编辑分好的区块、按阅�
 - `npm run typecheck` **exit 0**。
 - `npm run test:standalone`：**297 通过 / 1 失败**，失败的是 `tests/outbound-protocol.standalone.test.ts`（`spawn openssl ENOENT`——这台机器没装 openssl，同步前同样红，环境项）。
 - `npm run build -w @aihot/web` **exit 0**；重建以后 `tests/page-metadata.standalone` + `tests/page-links.standalone` + `tests/text.standalone` **30/30 绿**。**这一条是这一次踩到的坑**：`apps/web/tests/web-server.ts` 起的是 `apps/web/build` 里的旧产物（当时是 11-18 的），合并后不先 rebuild 就跑那套，会误报 6 条红（topic 归档页 noindex、事件页、og 图、h1 全在里头），**判回归前先 rebuild**。
+
+## 2026-11-24 · 同步后测试对齐（`934fc5d`）
+
+合并本身（`dfeaa8f`）把冲突全部解完，但整包测试还有一批红：上游这 54 个提交删了列、改了报告与摘要语义，本站测试仍按旧结构写。这一段做的是测试面跟进，不动产品行为。
+
+- **13 个被上游重写的测试文件恢复本站夹具版本**（analyze、category-corrections、content-publication、default-model、discovery-focus、grouping-reliability、hot、materials、publication、reports、signals、sources.standalone、translate）：保留车辆行业夹具，上游在这些文件里新加的用例**没有并进来**，列为后续补齐项（`tests/hot.test.ts` 的 corroboration 用例、`publication.test.ts` 的新出口用例等）。
+- **上游 0153-0169 删除的列**：`sources.first_party`（`content-publication`、`reports`）、`stories.latest`（`content-publication`）、`reports.origin`（5 个报告夹具）、`selected_ledger.visible_at`（4 个测试的可见性补丁）全部从夹具里去掉，不再写已删除的列。
+- **设计尺度**：`ReportPaper.tsx` 的 `text-[15.5px]` 改 `text-ui-body-plus`；`app.css` 滚动条圆角 `999px` 改 `9999px`（`corners use the radius scale` 由此转绿）。
+- **`noUnusedLocals`**：`tests/signals.test.ts` 删掉未使用的 `CATEGORY`/`CATEGORY_KEYS`。
+
+验证（2026-11-24，干净环境，只给 `DATABASE_URL`）：
+
+- `npm run typecheck` **exit 0**；web build **exit 0**；standalone **297 通过 / 1 环境红**（openssl）；页面/元数据/文本 **30/30**。
+- 整包 `tests/*` + `modules/*/tests/*`：**1239 条，1202 通过 / 34 失败**（同步前基线 1245 / 1220 / 16）。34 红 = 16 条既有环境红 + 18 条同步后待对齐：
+  - **2 条是上游新加的全站风格门**：`web font sizes use the design scale`（本站 `modules/` 与 `site/` 仍有约 209 处 `text-[Npx]`）、`test fixtures ... wall clock`（约 109 处测试夹具用 `new Date()`）。本站从未按这两条规则写过，**需要决定**：全量换成设计 token，还是让这两道门只扫上游共享代码（记为分叉）。
+  - **16 条是上游行为变更**：报告 `issue_number`/摘要可见性（`a withdrawn story ...`、`the weekly feed ...`、`latest, the index ...`）、摘要输入哈希（`digest input excludes mentions ...`、`an in-flight digest ...`）、Google noindex 与 news sitemap（`an article whose event ...`、`the news section ...`）、v1 出口（`v1 story matches ...`）、分类修订（`category corrections ...`）、admin gold 的编号与导出（`the gold routes ...` 等 4 条）。**这些是本站测试要跟着上游新语义改，不是合并冲突**。
+- **同步前红、现在转绿的 7 条**：5 条 SIGTERM 用例（跑法稳定后不再红）+ `corners use the radius scale`。
