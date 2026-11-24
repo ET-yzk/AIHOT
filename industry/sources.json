@@ -67,7 +67,7 @@
       "name": "工业和信息化部 · 政策文件（汽车）",
       "kind": "json_list",
       "config": {
-        "url": "https://www.miit.gov.cn/search-front-server/api/search/info?websiteid=110000000000000&scope=basic&q=%E6%B1%BD%E8%BD%A6&pg=20&p=1&dateField=deploytime&selectFields=title,content,deploytime,url,cdate,columnname,publishtime,metaid&group=distinct&level=6&sortFields=%5B%7B%22name%22%3A%22deploytime%22%2C%22type%22%3A%22desc%22%7D%5D&highlightFields=title_text%2Cinfocontent%2Cwebid",
+        "url": "https://www.miit.gov.cn/search-front-server/api/search/info?websiteid=110000000000000&scope=basic&q=%E6%B1%BD%E8%BD%A6&pg=20&p=1&dateField=deploytime&selectFields=title,content,deploytime,url,cdate,columnname,publishtime,metaid&group=distinct&level=6&sortFields=%5B%7B%22name%22%3A%22deploytime%22%2C%22type%22%3A%22desc%22%7D%5D&highlightFields=title_text%2Cinfocontent%2Cwebid&cateid=47",
         "itemsPath": "data.searchResult.dataResults",
         "titlePaths": [
           "groupData.0.data.title"

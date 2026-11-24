@@ -149,7 +149,7 @@
 | 信源 | 状态 |
 |---|---|
 | `json-sac-gb`（国家标准全文公开系统） | 开发机上取到过真实 JSON，字段路径已按返回体核对（`rows`、`C_C_NAME`、`C_STD_CODE`、`ISSUE_DATE` 为 `YYYY-MM-DD`、`STATE=现行` 用来过滤被代替的标准） |
-| `json-miit-zcwj`（工信部政策文件搜索） | 开发机上取到过真实 JSON，结果数组路径与 `deploytime`（epoch 毫秒）已核对；按 `deploytime` 倒序（`sortFields` 得是合法 JSON：少一个 `}` 接口不报错，只是不排序，返回的就全是几年前的存量），并配了 `ingestNoiseFilter` 挡住通信/无线电类公告 |
+| `json-miit-zcwj`（工信部政策文件搜索） | 开发机上取到过真实 JSON，结果数组路径与 `deploytime`（epoch 毫秒）已核对；按 `deploytime` 倒序（`sortFields` 得是合法 JSON：少一个 `}` 接口不报错，只是不排序，返回的就全是几年前的存量），并配了 `ingestNoiseFilter` 挡住通信/无线电类公告；2026-11-24 接口新增必填 `cateid`：不传时返回 HTTP 200 + `success:false` / `message=分类id不可为空` / `data:{}`，`itemsPath` 落空，源连报 16 次 `items path did not resolve to an array`。配置补 `&cateid=47`（全站分类，等价于改动前的不限栏目），并把生产行同步成包里的 `urlTemplate={raw:groupData.0.data.url}` + `itemUrlPrefixRewrite`（库里那份还是 10-16 修复前的硬拼主机写法、`p=2`） |
 | `rss-euroncap-news` | 有效 RSS 2.0，取到过条目 |
 | `json-cncap-pingjia` | **未验证**：那是 POST 接口，开发机上 GET 探不到；`enabled=false`，等后台「试抓」通过 |
 | `web-catarc-news`、`web-catarc-wp29` | **未验证**：列表选择器是按常见页面结构写的猜测；`enabled=false`，等「试抓」通过 |
