@@ -23,7 +23,7 @@ import {
   beginDelivery, deliveryHealth, enabledSubscriptions, favouriteSuggestion, getDeliveries, getSubscription,
   insertDeliveries, latestReports, loadDelivery, loadReader, loadReport, markFailed, markSent, markSkipped,
   markStaleSending, markUnknown, reportUrl, retention as runRetention, saveSubscription, stalePending,
-  subscriptionOptions, type DeliveryRow, type ReaderRow, type ReportContentRow,
+  subscriptionOptions, type ReaderRow, type ReportContentRow,
 } from "./data.ts";
 import { leadItemId, reportCard, reportEntries, reportLead, testCard } from "./card.ts";
 

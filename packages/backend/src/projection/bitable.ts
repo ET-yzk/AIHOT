@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { config, credential } from "../config.ts";
 import { sql } from "../db.ts";
-import type { V1ItemPayload } from "../publication/publish.ts";
+import type { V1ItemPayload } from "../publication/items.ts";
 import { v1Items } from "../publication/v1.ts";
 import { API, tenantToken } from "../notify/feishu.ts";
 

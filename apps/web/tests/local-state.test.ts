@@ -79,7 +79,7 @@ test("a cached tab merges newer saved bookmarks and read marks before writing", 
   state.getReadIds();
   values.set(state.KEYS.starred, JSON.stringify([{ id: "other-tab", title: "Other tab" }, { id: "old", title: "Old" }]));
   values.set(state.KEYS.read, JSON.stringify(["other-tab"]));
-  state.toggleStar({ id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false });
+  state.toggleStar({ id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false, category: null, tags: [] });
   state.markRead("new");
   assert.deepEqual(state.getStarred().map((s) => s.id), ["new", "other-tab", "old"]);
   assert.deepEqual(state.getReadIds(), ["new", "other-tab"]);
@@ -87,7 +87,7 @@ test("a cached tab merges newer saved bookmarks and read marks before writing", 
 
 test("failed bookmark writes and damaged existing data do not report a successful toggle", async () => {
   const { state, values } = await reader();
-  const item = { id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false };
+  const item = { id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false, category: null, tags: [] };
   values.set(state.KEYS.starred, "damaged original data");
   assert.equal(state.toggleStar(item), false);
   assert.equal(values.get(state.KEYS.starred), "damaged original data");

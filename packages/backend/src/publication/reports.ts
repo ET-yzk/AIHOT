@@ -704,21 +704,6 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
   const gone = goneIn(avail);
   const url = periodUrl(kind, r.key);
   const lead = issueLead(c, "periodic", gone);
-  const cite = (i: Record<string, any>) => {
-    const metadata = citationMetadata(i, avail.get(i.itemId));
-    return {
-      itemId: i.itemId ?? null,
-      title: String(i.title),
-      summary: String(metadata.summary ?? ""),
-      source: { name: metadata.sourceName },
-      links: { portal: i.itemId ? itemUrl(i.itemId) : null, original: metadata.sourceUrl },
-      publishedAt: metadata.publishedAt,
-      attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
-    };
-  };
-  const cited = new Map(raw.filter((i: any) => i.itemId && ok(i)).map((i: any) => [String(i.itemId), i]));
-  // A stored highlight is either the cited entry itself or, as the composer writes it, only its id.
-  const highlight = (h: any) => (typeof h === "string" ? cited.get(h) : (h?.itemId ? cited.get(String(h.itemId)) : h)) ?? null;
   return {
     schemaVersion: 1 as const,
     report: {

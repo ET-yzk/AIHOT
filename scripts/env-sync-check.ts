@@ -13,7 +13,6 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "build", ".react-router", ".d
 const INFRA = new Set(["NODE_ENV", "PORT", "SITE_DOMAIN", "POSTGRES_PASSWORD"]);
 
 const activeKey = /^\s*([A-Z][A-Z0-9_]*)=/;
-const anyKey = /^\s*#?\s*([A-Z][A-Z0-9_]*)=/;
 
 function keys(file: string, activeOnly: boolean): string[] {
   if (!existsSync(file)) return [];

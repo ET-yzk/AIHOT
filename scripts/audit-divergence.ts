@@ -72,7 +72,6 @@ const addedByThem = new Set(theirs.filter((e) => e.status[0] === "A").map((e) =>
 
 const counts = new Map<string, number>();
 const bump = (kind: string) => counts.set(kind, (counts.get(kind) ?? 0) + 1);
-const read = (kind: string) => counts.get(kind) ?? 0;
 
 for (const e of ours) {
   const s = e.status[0];

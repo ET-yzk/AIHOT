@@ -112,6 +112,12 @@ export const CATEGORY_BY_ITEM_TYPE: Readonly<Record<string, string>> = {
 };
 
 /**
+ * 网页前端展示的标签名：把内部斜杠写法换成自然短词，`null` 表示不对读者展示（存储、接口与后台仍保留原标签）。
+ * 本站标签本身就是读者看到的名字，没有要换写的，所以留空；上游那套 AI 行业的映射在这里无意义。
+ */
+export const TAG_DISPLAY: Readonly<Record<string, string | null>> = {};
+
+/**
  * 公开出口（API v1、RSS、MCP）怎么读分类：按对外 key 查询时，还要把列在这里的其它内部 key 一起算进来。
  * 上游用它把「观点」并进「教程」，好让读者少一个入口。这里内部分类与对外分类一一对应，所以是空的；
  * 真要折叠就写 `{ 对外key: ["内部key", …] }`。
