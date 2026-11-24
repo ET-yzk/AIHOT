@@ -804,3 +804,31 @@ RegPilot 的渲染器要的是内容（导语、编辑分好的区块、按阅�
 **冲突与解法**（16 文件）：`.env.example` 保留本站飞书读者/多维表格项与上游钉钉、百度项，删掉不再读取的 `ADMIN_FEISHU_UNION_IDS`/`ADMIN_EMAILS`；`AGENTS.md` 取本站版；`config.ts` 保留 `feishuReaderPushEnabled`/`feishuBitableEnabled` 并加 `dingtalkContentPushEnabled`；`lib/text.ts` 两个函数都留（`stripInlineTags` + `htmlBlockText`/`mergeDistinctText`）；`notify/feishu.ts` 注释取本站；`providers/llm.ts` 去重并补 `finish_reason` 拒答；`publication/reports.ts` 取上游 `flashes` 并保留本站 `blocks`/`silence`；`site/site.ts` 保留本站 keywords 并加 `siteVerification`；`editorial/analyze.ts` 与 `reports/compose.ts` 取上游新逻辑并保住本站的 `modelRoute` 接线；6 个测试文件按新契约改（管理员密码会话、`TOPICS` 取本站 `miit`、分类用本站 `regulation`、X 引用改 html 字段、X 长文保留 Mobileye 夹具）。
 
 **同步后必查 `.env`（2026-11-17 起）**：每次 `main→dev` 合并后、部署前，在 Windows 与 WSL 两棵树各跑一次 `node scripts/env-sync-check.ts`。它只读键名、不读值，列出「本地设了但代码不读」「本地设了但 `.env.example` 没有」「`.env.example` 有但代码不读」三类，任一非空退出 1；`[optional]` 是文档里可选、本地没设的键，不用处理。第七次同步后的核对据此删掉了 `.env` 里的 `ADMIN_FEISHU_UNION_IDS`（后台飞书登录已移除），并把 `API_PORT` / `WEB_HOST` / `WEB_PORT` 补进 `.env.example`。
+
+---
+
+## 2026-11-24 · 第八次 main→dev 上游同步（`005bd78`）
+
+同步方式与前七次相同：`git -c http.sslBackend=openssl fetch upstream --prune` → 本地 `main` ff 到 `005bd78`（2026-11-23）→ `dev` 上 `git merge --no-ff main`，回滚锚点 tag `pre-sync-20261124-dev`（→ `8e497f7`，合并前 HEAD，含当天先落的两笔：工信部信源 `cateid` 修复 + 开发笔记）。范围 **54 个上游提交、299 文件、+5828/−4140；34 个冲突**（合并提交 `dfeaa8f`；同内容的预合并提交 `a32bd9e` 在 `sync/upstream-241124` 分支上）。
+
+冲突按使用者逐条裁决处理（D1–D6 都先经确认，没有单方面改主意）：
+
+- **D1 行业包**：`industry/taxonomy.ts`、`industry/topics.json` 整包保留本站车载版（`topics.json` 28 处冲突全是内容对撞）；上游那 11 条 AI 标签映射不进本站，`TAG_DISPLAY` 以空对象保留——`packages/contracts/src/taxonomy.ts` 要从包里读它，空表即「标签原样显示」；`tests/text.standalone.test.ts` 的 displayTag 用例按本站包改成断言原样显示。
+- **D2 公开字段命名**：上游把 `links.portal` 改回 `links.aihot`，并新增 `itemId`/`source.id`/`citationMetadata`；本站继续用 `portal`，上游新代码里的 `aihot` 一并改名（`publication/{agent,items,llms,reports}.ts`、`tests/publication.test.ts`），`items.ts` 的 `rowToV1` 局部变量也改叫 `portal`。
+- **D3 上游删除的 6 个测试**：`analyze-consistency`、`analyze-missing-evidence`、`analyze-news-identity`、`analyze-shutdown`、`local-font.standalone`、`translate-shutdown` 接受删除——前三个的覆盖已并进 `tests/analyze.test.ts`，`local-font`（网页字体偏好的本地存储）并进 `apps/web/tests/local-state.test.ts`，两个 shutdown 文件上游只保留 queue/receipt 那条。
+- **D4 `lib/http-fetch.ts`**：上游 `direct-first` 回退与本站 `INTERNAL_EGRESS_ALLOW`（P2）并存——`dispatcherFor` 保留第三个参数 `internal`，`canSwitch` 加 `!internal` 前置，回退那一跳写 `dispatcherFor(true, false, false)`。
+- **D5 `.env.example`**：两段并集，上游 `EGRESS_DNS_UPSTREAMS`/`EGRESS_PIN_DNS` 与本站 `INTERNAL_EGRESS_ALLOW`/`WEKNORA_BASE_URL` 都在。
+- **D6 `publication/feeds.ts`**：`FEED_COPY` 跟上游归 `site/site.ts`（本站 `site.ts` 本来就有这一段），`feeds.ts` 里本站那段 `LEFT_OUT` 组装随上游删除。
+
+同步后代码面的对齐（`5027cc7`）：
+
+- 上游给 `tsconfig.base.json` 加了 `noUnusedLocals`，本站 `scripts/audit-divergence.ts`、`scripts/env-sync-check.ts`、`modules/subscriptions/server.ts`、`publication/reports.ts`、`reports/compose.ts` 里已经没有引用的局部量与 import 清掉（都是真死代码，不是关开关绕过去）。
+- `V1ItemPayload` 跟上游从 `publication/publish.ts` 移进 `publication/items.ts`，`projection/bitable.ts` 的 import 跟着改；`publication/reports.ts` 里被上游内联写法取代的 `cite`/`highlight`/`cited` 三个局部量删掉。
+- `reports/compose.ts` 的日报分节改用上游的 `SECTIONS`/`sectionKeyOf`（内容里带 `key`），本站的 `moduleReportBlocks`/`blocks`/`silence`（模块报告块）原样保留。
+- `apps/web/tests/local-state.test.ts` 的收藏夹具补上本站 `LocalStarredItem` 的 `category`/`tags`。
+
+验证（本机 Windows，2026-11-24）：
+
+- `npm run typecheck` **exit 0**。
+- `npm run test:standalone`：**297 通过 / 1 失败**，失败的是 `tests/outbound-protocol.standalone.test.ts`（`spawn openssl ENOENT`——这台机器没装 openssl，同步前同样红，环境项）。
+- `npm run build -w @aihot/web` **exit 0**；重建以后 `tests/page-metadata.standalone` + `tests/page-links.standalone` + `tests/text.standalone` **30/30 绿**。**这一条是这一次踩到的坑**：`apps/web/tests/web-server.ts` 起的是 `apps/web/build` 里的旧产物（当时是 11-18 的），合并后不先 rebuild 就跑那套，会误报 6 条红（topic 归档页 noindex、事件页、og 图、h1 全在里头），**判回归前先 rebuild**。
