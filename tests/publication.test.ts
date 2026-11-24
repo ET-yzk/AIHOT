@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import * as cheerio from "cheerio";
 import { marked } from "marked";
 import { after, before, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { MCP_TOOL_NAMES } from "@aihot/contracts/mcp";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { overrideFields, setVisibility } from "@aihot/backend/admin/content";
@@ -17,20 +19,16 @@ import { stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle, republishSource } from "@aihot/backend/publication/publish";
 import { computeHotRanking } from "@aihot/backend/events/hot";
 import { latestHotRanking } from "@aihot/backend/publication/hot";
-import { itemFeed } from "@aihot/backend/publication/feeds";
 import { loadPool } from "@aihot/backend/publication/pool";
 import { digestReports } from "@aihot/backend/publication/story-evidence";
 import { v1Items } from "@aihot/backend/publication/v1";
 import { SELECTION } from "@aihot/industry/selection";
 import { loadItemShare } from "@aihot/backend/publication/og";
 import { buildApp } from "../apps/api/src/app.ts";
-import { CATEGORY_KEYS, CATEGORY_LABELS } from "@aihot/contracts/taxonomy";
 
 const T = tag();
 const SOURCE = `test-publication-${T}`;
 const BODY = `FULLTEXT-${T} `.repeat(40);
-/** A category of the pack's own: the articles below are filed under it. */
-const CATEGORY = CATEGORY_KEYS[0]!;
 const REPORT_KEY = `2099-12-${String(10 + Math.floor(Math.random() * 19))}`;
 const app = await buildApp();
 
@@ -53,7 +51,7 @@ async function article(): Promise<string> {
     sourceId: SOURCE, url: `https://example.com/${T}-${n}`, title: `Test ${n}`, bodyText: BODY, bodyHtml: `<p>${BODY}</p>`, bodyStatus: "ok", via: "fetch", publishedAt: minuteAgo, discoveredAt: minuteAgo,
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, score, selected)
-            VALUES (${articleId}, 1, 'rule', 'pass', 'regulation', ${`标题${n}-${T}`}, ${`SUMMARY-${n}-${T}`}, '理由', 90, true)`;
+            VALUES (${articleId}, 1, 'rule', 'pass', 'ai-models', ${`标题${n}-${T}`}, ${`SUMMARY-${n}-${T}`}, '理由', 90, true)`;
   return articleId;
 }
 
@@ -233,11 +231,11 @@ test("a withdrawn item leaves every report exit", async () => {
   const id = await article();
   await publishArticle(id, released());
   const content = {
-    sections: [{ label: CATEGORY_LABELS[CATEGORY], items: [{ itemId: id, title: `LEAD-${T}`, summary: `QUOTED-${T}`, sourceUrl: `https://example.com/original-${T}`, sourceName: "Test" }] }],
+    sections: [{ label: "模型", items: [{ itemId: id, title: `LEAD-${T}`, summary: `QUOTED-${T}`, sourceUrl: `https://example.com/original-${T}`, sourceName: "Test" }] }],
     flashes: [],
   };
-  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, origin)
-            VALUES ('daily', ${REPORT_KEY}, now() - interval '1 day', now(), ${sql.json(content as never)}, now(), 'manual')
+  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
+            VALUES ('daily', ${REPORT_KEY}, now() - interval '1 day', now(), ${sql.json(content as never)}, now())
             ON CONFLICT (kind, key) DO UPDATE SET content = EXCLUDED.content`;
   assert.ok((await get(`/api/v1/dailies/${REPORT_KEY}`)).body.includes(`QUOTED-${T}`), "the report quotes the item before");
 
@@ -297,19 +295,14 @@ test("a withdrawn item leaves the hot board and the hot APIs at once, not at the
   const [story] = await sql<{ id: number }[]>`
     INSERT INTO stories (public_id, title, first_report_at, latest_at) VALUES (${publicId}, ${`HOT-${T}`}, now() - interval '2 hours', now()) RETURNING id`;
   const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${`fact-${T}`}, ${story!.id}, ${`HOT-${T}`}) RETURNING id`;
-  // Two independent participants, neither one a tier the pack treats as authoritative (heat counts sources,
-  // not reports): withdrawing one leaves a single ordinary voice, which is no longer an event at all.
-  const first = `${SOURCE}-hot-a`;
+  // Two independent participants (heat counts sources, not reports).
   const second = `${SOURCE}-hot-b`;
-  for (const [key, name] of [[first, "Test publication A"], [second, "Test publication B"]] as const) {
-    await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${key}, ${name}, 'rss', 'T2', 'editorial', '2100-01-01')`;
-  }
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${second}, 'Test publication B', 'rss', 'T1', 'editorial', '2100-01-01')`;
   for (const [i, id] of [await article(), await article()].entries()) {
-    const participant = i ? second : first;
-    await sql`UPDATE articles SET source_id = ${participant} WHERE id = ${id}`;
+    if (i) await sql`UPDATE articles SET source_id = ${second} WHERE id = ${id}`;
     await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${id}, 'report')`;
     await sql`INSERT INTO story_signals (story_id, article_id, participant_key, source_id, kind, observed_at)
-              VALUES (${story!.id}, ${id}, ${`participant-${id}`}, ${participant}, 'editorial', now() - interval '1 hour')`;
+              VALUES (${story!.id}, ${id}, ${`participant-${id}`}, ${i ? second : SOURCE}, 'editorial', now() - interval '1 hour')`;
     await publishArticle(id, released());
   }
   await computeHotRanking();
@@ -330,13 +323,13 @@ test("item pages follow one rule: unsummarised editorial items keep one, hot_sig
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
             VALUES (${SIGNAL}, 'Test signal', 'rss', 'T1', 'hot_signal', true, false, '2100-01-01')`;
   const material = (sourceId: string, name: string) =>
-    upsertMaterial({ sourceId, url: `https://example.com/${T}-${name}`, title: `${name} ${T}`, bodyText: BODY, bodyHtml: `<p>${BODY}</p>`, bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
+    upsertMaterial({ sourceId, url: `https://example.com/${T}-${name}`, title: `${name} ${T}`, bodyText: BODY, bodyHtml: `<p>${BODY}</p>`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   // An editorial item the model never summarised, and a hot_signal item carrying an imported summary.
   const { articleId: plain } = await material(SOURCE, "plain");
   await publishArticle(plain);
   const { articleId: signal } = await material(SIGNAL, "signal");
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected)
-            VALUES (${signal}, 1, 'replay', 'pass', ${CATEGORY_KEYS.at(-1)!}, ${`信号-${T}`}, ${`SIGNAL-SUMMARY-${T}`}, 80, false)`;
+            VALUES (${signal}, 1, 'replay', 'pass', 'industry', ${`信号-${T}`}, ${`SIGNAL-SUMMARY-${T}`}, 80, false)`;
   await publishArticle(signal);
 
   const page = await get(`/api/site/items/${plain}`);
@@ -428,7 +421,7 @@ test("v1 story matches the website's content and fallback ordering", async () =>
   assert.equal(v1.latest, site.latest);
   assert.equal(site.latestReport.id, second);
   assert.deepEqual(v1.reports.map(({ links: { original: _, ...links }, ...r }: any) => ({ ...r, links })), site.timeline.slice(0, 50).map((r: any) => ({ id: r.id, title: r.title, summary: r.summary,
-    source: { name: r.source.name, firstParty: r.source.firstParty }, publishedAt: r.publishedAt, links: { portal: `${config.siteUrl}/items/${r.id}` } })));
+    source: { id: r.source.id, name: r.source.name, firstParty: r.source.firstParty }, publishedAt: r.publishedAt, links: { portal: `${config.siteUrl}/items/${r.id}` } })));
 });
 
 // An event's public id is kept by search engines and installed clients: once merged, it must lead to the
@@ -440,6 +433,9 @@ test("a merged event's old public id answers 308 to the surviving event", async 
   const res = await app.inject({ method: "GET", url: `/api/v1/stories/${merged}` });
   assert.equal(res.statusCode, 308, "a merged public id is a permanent redirect, not a 404");
   assert.equal(res.headers.location, `/api/v1/stories/${current}`, "relative Location to the surviving event");
+  const og = await app.inject({ method: "GET", url: `/og/stories/${merged}.png` });
+  assert.equal(og.statusCode, 308, "a merged story OG image redirects to the surviving story");
+  assert.equal(og.headers.location, `/og/stories/${current}.png`);
 });
 
 test('event neighbors disappear when their last readable evidence is withdrawn', async () => {
@@ -523,9 +519,6 @@ test("summary-only detail and sharing keep neutral metadata without a selected v
   assert.equal(share.summary, before.summary);
 });
 
-// The projection's field list and its option set ("default" | "minimal") are restated here because
-// publication/v1.ts keeps minimalOf and apps/api/src/routes/v1.ts the enum private; contract test leg ④
-// is where the two are meant to be compared. Nothing in this block is industry data.
 test("minimal sync projection preserves snapshot fields, pagination bindings and ordered changes", async () => {
   const id = await article();
   await publishArticle(id, released());
@@ -613,9 +606,7 @@ test("a correction between snapshot pages arrives through changes after the fixe
 
 // Failure modes: a low-score item still shows on the web list or its page count, v1 (which MCP reads), the
 // Agent list or the all RSS; an unscored item disappears; a search no longer reaches a low-score item.
-// A floor of 0 leaves nothing to hide, so this site's 全部动态 lists every scored item.
-const belowFloor = { skip: SELECTION.browseFloor <= 0 && "this site sets no browse floor" };
-test("browsing 全部动态 on every exit leaves out items below the floor, which a search still finds", belowFloor, async () => {
+test("browsing 全部动态 on every exit leaves out items below the floor, which a search still finds", async () => {
   const source = `${SOURCE}-floor`;
   const at = new Date(Date.now() - 3600_000);
   const floor = SELECTION.browseFloor;
@@ -635,16 +626,24 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   const ours = (ids: string[]) => ids.filter((i) => i.startsWith(`${T}-floor-`)).sort();
   const now = new Date();
 
-  const pool = await loadPool({ channel: "all", category: null, tag: `${T}-floor`, now });
-  assert.deepEqual(ours(pool.items.map((i) => i.id)), shown, "web list");
+  const pool = JSON.parse((await get(`/api/site/pool?tag=${T}-floor`)).body);
+  assert.deepEqual(ours(pool.items.map((i: { id: string }) => i.id)), shown, "网页列表请通过 loadPool 使用 browsedCondition");
   assert.equal(pool.total, shown.length, "web page count");
-  const v1 = await v1Items({ mode: "all", window: "24h", by: "timeline", category: null, q: null, limit: 100, cursor: null }, now);
-  assert.deepEqual(ours(v1.items.map((i) => i.id)), shown, "v1 and MCP");
+  const v1 = JSON.parse((await get("/api/v1/items?mode=all&limit=50")).body);
+  assert.deepEqual(ours(v1.items.map((i: { id: string }) => i.id)), shown, "公开接口请通过 v1Items 使用 browsedCondition");
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const client = new Client({ name: "publication-test", version: "1.0.0" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL("/api/mcp", address)));
+    const result = await client.callTool({ name: MCP_TOOL_NAMES.latest, arguments: { mode: "all", limit: 30 } });
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(ours((result.structuredContent as { items: { id: string }[] }).items.map(i => i.id)), shown, "MCP 最新动态请读取 v1Items");
+  } finally { await client.close(); }
   const agent = await get("/api/v1/agent/latest?mode=all&limit=30");
   assert.equal(agent.status, 200);
-  assert.ok(agent.body.includes(id("edge")) && !agent.body.includes(id("low")), "Agent latest");
-  const rss = await itemFeed("all", null, { now });
-  assert.ok(rss.includes(id("edge")) && rss.includes(id("unscored")) && !rss.includes(id("low")), "all RSS");
+  assert.ok(shown.every(item => agent.body.includes(item)) && !agent.body.includes(id("low")), "Agent 最新动态请读取 v1Items");
+  const rss = (await get("/feed/all.xml")).body;
+  assert.ok(rss.includes(id("edge")) && rss.includes(id("unscored")) && !rss.includes(id("low")), "全部动态 RSS 请使用 browsedCondition");
 
   const found = await loadPool({ channel: "all", category: null, tag: `${T}-floor`, q: id("low"), now });
   assert.deepEqual(ours(found.items.map((i) => i.id)), [id("low")], "web search");

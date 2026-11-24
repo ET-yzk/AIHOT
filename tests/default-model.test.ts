@@ -1,7 +1,7 @@
 // The engine's own model: one OpenAI-compatible model (LLM_BASE_URL, LLM_API_KEY, LLM_MODEL) runs every
 // step of the analysis when nothing picks another one for a step.
 import { stub, tag } from "./setup.ts";
-import { analysisStep, LAUNCH_ITEM_TYPE, SELECTING_SCORE, type AnalysisStep } from "./analysis-steps.ts";
+import { analysisStep, SELECTING_SCORE, type AnalysisStep } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
@@ -9,10 +9,6 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { analyzeArticle } from "@aihot/backend/editorial/analyze";
 import { CAPABILITIES, type Capability } from "@aihot/backend/editorial/models";
 import { stopBoss } from "@aihot/backend/jobs/queue";
-import { SELECTION } from "@aihot/industry/selection";
-
-/** The tier the test's source is filed under: the pack's first scored level. */
-const TIER = Object.keys(SELECTION.thresholds)[0]!;
 
 // Nothing chosen per step: every capability falls back to the `default` model (a step the site
 // gives a model of its own is sent back to it by its environment variable).
@@ -30,15 +26,15 @@ const provider = await stub((_hit, req) => {
   const content =
     step === "prefilter" ? { label: "PASS", reason: "测试" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
-    : step === "understand" ? { itemType: LAUNCH_ITEM_TYPE, authorRole: "principal", tags: ["新车发布"], editorialJudgment: "理由", titleZh: "一个模型的标题", summaryZh: "一个模型写的摘要。第二句。" }
-    : step === "structure" ? { category: "vehicle", tags: ["新车发布"], subjects: [], fact: null }
+    : step === "understand" ? { itemType: "product_launch", authorRole: "principal", tags: ["产品更新"], editorialJudgment: "理由", titleZh: "一个模型的标题", summaryZh: "一个模型写的摘要。第二句。" }
+    : step === "structure" ? { category: "ai-products", tags: ["产品更新"], subjects: [], fact: null }
     : "title_zh: 标题\nsummary_zh: 摘要。";
   return { id: `stub-${seen.length}`, choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
 });
 Object.assign(process.env, { LLM_BASE_URL: `${provider.url}/v1`, LLM_API_KEY: "test-key", LLM_MODEL: "one-model", MODEL_CALLS_ENABLED: "true" });
 
 before(async () => {
-  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${SOURCE}, 'Test default model', 'rss', ${TIER}, 'editorial', '2100-01-01')`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${SOURCE}, 'Test default model', 'rss', 'T1', 'editorial', '2100-01-01')`;
 });
 after(async () => {
   await provider.close();
@@ -48,8 +44,8 @@ after(async () => {
 
 test("one model runs the prefilter, both scores, the writing and the structure", async () => {
   const { articleId } = await upsertMaterial({
-    sourceId: SOURCE, url: `https://example.com/${T}`, title: `A version published ${T}`, bodyText: `A company launched a product with pricing and availability. ${T} `.repeat(6),
-    bodyStatus: "ok", via: "fetch", publishedAt: new Date(),
+    sourceId: SOURCE, url: `https://example.com/${T}`, title: `A product launch ${T}`, bodyText: `A company launched a product with pricing and availability. ${T} `.repeat(6),
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000),
   } as never);
   const res = await analyzeArticle(articleId);
   assert.equal(res!.output!.selected, true);

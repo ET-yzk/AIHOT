@@ -24,9 +24,9 @@ const pages: Record<string, () => string> = {
   // A news site's feed: a teaser that ends in "Read the full story", next to a post whose feed carries it whole.
   "/teaser.xml": () =>
     `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">` +
-    `<entry><title>Bosch is acquiring Mobileye</title><link rel="alternate" href="https://example.org/bosch-mobileye"/><published>2026-09-28T17:31:35-04:00</published>` +
-    `<summary type="html">Bosch announced today that it's acquiring Mobileye.</summary>` +
-    `<content type="html"><![CDATA[<p>${"Bosch announced today that it is acquiring Mobileye in an all-stock deal. ".repeat(8)}</p><p>Read the full story at Example News.</p>]]></content></entry>` +
+    `<entry><title>AMD is acquiring World Labs</title><link rel="alternate" href="https://example.org/amd-world-labs"/><published>2026-09-28T17:31:35-04:00</published>` +
+    `<summary type="html">AMD announced today that it's acquiring World Labs.</summary>` +
+    `<content type="html"><![CDATA[<p>${"AMD announced today that it is acquiring World Labs in an all-stock deal. ".repeat(8)}</p><p>Read the full story at Example News.</p>]]></content></entry>` +
     `<entry><title>A whole post</title><link rel="alternate" href="https://example.org/whole"/><published>2026-09-28T10:00:00Z</published>` +
     `<content type="html"><![CDATA[<p>${"The feed carries this post whole, paragraph after paragraph. ".repeat(30)}</p>]]></content></entry></feed>`,
   // A podcast whose feed summary is the whole episode note, in RSS and in Atom.
@@ -44,9 +44,8 @@ const pages: Record<string, () => string> = {
     { slug: "first", title: "First [draft] post", categories: ["sglang", "news"] }, { slug: "second", title: "Second post", meta: { tags: [["a"]] } },
   ])},"after":["x"]}]\n`)}])</script></body></html>`,
   // A list API that gives calendar days as yyyymmdd.
-  "/days.json": () => JSON.stringify({ data: { list: [{ seq: 695, ttl: "Awards", day: "20260922" }, { seq: 1, ttl: "Bad day", day: "20260230" }] } }),
-  "/marked.json": () => JSON.stringify({ rows: [{ id: "1", name: "<sacinfo>汽车</sacinfo>、挂车及<sacinfo>汽车</sacinfo>列车质量参数测量方法" }, { id: "2", name: "联合国法规 <em>自动刹车</em> 测试规程" }] }),
-  // A developer blog: no date in the feed or in meta tags, only in JSON-LD.
+  "/days.json": () => JSON.stringify({ data: { list: [{ seq: 695, ttl: "MCFlow", day: "20260922" }, { seq: 1, ttl: "Bad day", day: "20260230" }] } }),
+  // Google Developers Blog: no date in the feed or in meta tags, only in JSON-LD.
   "/ld-post": () =>
     `<html><head><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Blog"},` +
     `{"@type":"BlogPosting","headline":"Turn REST APIs into MCP tools","datePublished":"2026-09-24"}]}</script></head><body><p>Post</p></body></html>`,
@@ -59,6 +58,10 @@ const pages: Record<string, () => string> = {
   "/large/post": () => article("LFM3", `Benchmarks for the new models. ${"Each row compares the same task. ".repeat(12)}</p><table><tr><th>Benchmark</th><th>LFM3</th></tr><tr><td><p>LiveClaw</p></td><td><p>45.60</p></td></tr></table><p>`)
     .replace("</body>", `<script>${"x".repeat(9 * 1024 * 1024)}</script></body>`),
   "/en/items.json": () => JSON.stringify([{ title: "Improved token efficiency", url: `${site}/en/post` }]),
+  "/date-post": () => `<html><head><meta name="date" content="2026-09-11T19:58:33Z"></head><body><article><a href="/date-post">A real article</a><span title="Unix: 1789171113866">Sep 11, 2026</span></article></body></html>`,
+  "/date-modified": () => `<meta property="article:modified_time" content="2026-10-14T00:00:00Z"><time itemprop="dateModified" datetime="2026-10-14T00:00:00Z">Updated today</time>`,
+  "/date-unlabelled": () => `<time datetime="2026-10-14T00:00:00Z">2026-10-14</time>`,
+  "/date-published": () => `<time itemprop="datePublished" datetime="2020-02-15T00:00:00Z">Published February 15, 2020</time>`,
 };
 function article(title: string, text: string) {
   return `<html><head><title>${title}</title><meta property="article:published_time" content="2026-09-23T12:00:00Z"></head><body><article><h1>${title}</h1><p>${text}</p></article></body></html>`;
@@ -83,24 +86,24 @@ after(() => new Promise<void>((resolve) => server.close(() => resolve())));
 test("Jina card links become posts with their own titles", () => {
   const md = [
     "[Skip to main content](http://example.org/blog/#main)",
-    "[![Image 1: hero](https://cdn.example.org/a.jpg) ##### 示范厂商发布SR-Act 2.0 新闻资讯 | 2026-09-20](https://example.org/blog/220.html \"示范厂商发布SR-Act 2.0\")",
-    "[![Image 2](https://cdn.example.org/b.png) ##### 示范手机 X100 测评 尾巴视频](http://example.org/blog/784.html)",
+    "[![Image 1: hero](https://cdn.example.org/a.jpg) ##### 智元发布GE-Act 2.0 新闻资讯 | 2026-09-20](https://example.org/blog/220.html \"智元发布GE-Act 2.0\")",
+    "[![Image 2](https://cdn.example.org/b.png) ##### 小米18 Pro Max 测评 尾巴视频](http://example.org/blog/784.html)",
     "[![Image 3](https://cdn.example.org/c.png)](https://example.org/blog/carousel.html)",
     "# [Introducing v6](http://example.org/blog/introducing-v6)",
     "[2026](http://example.org/blog/2026) [Algorithms & Theory](http://example.org/blog/label/algorithms) [Next page](http://example.org/blog/page/2)",
   ].join("\n\n");
   const out = fromMarkdown(md, "https://example.org", source({ url: "https://r.jina.ai/http://example.org/blog/", allowUrlPrefixes: ["https://example.org/blog/"] }));
   assert.deepEqual(out, [
-    { url: "https://example.org/blog/220.html", title: "示范厂商发布SR-Act 2.0" },
-    { url: "https://example.org/blog/784.html", title: "示范手机 X100 测评 尾巴视频" },
+    { url: "https://example.org/blog/220.html", title: "智元发布GE-Act 2.0" },
+    { url: "https://example.org/blog/784.html", title: "小米18 Pro Max 测评 尾巴视频" },
     { url: "https://example.org/blog/introducing-v6", title: "Introducing v6" },
   ]);
 });
 
 test("anchors into the listing page itself are navigation, not posts", () => {
-  // mimo.xiaomi.com links its own sections (#news, #blog, #join): all one address once the fragment goes.
+  // mimo.xiaomi.com links its own sections (#paper, #blog, #join): all one address once the fragment goes.
   const html = [
-    '<a href="/#news">News</a>', '<a href="/#blog">Blog</a>', '<a href="https://example.org/#join">Join Us</a>',
+    '<a href="/#paper">Paper</a>', '<a href="/#blog">Blog</a>', '<a href="https://example.org/#join">Join Us</a>',
     '<a href="/">Home</a>', '<a href="/blog/mimo-v2-6-tool-call">Diagnosing Tool-Call Repetition</a>',
   ].join("");
   const out = fromHtml(html, "https://example.org/", source({ url: "https://example.org/" }));
@@ -126,18 +129,45 @@ test("posts addressed by a query on the listing's path are posts, its pages and 
   assert.equal(fromHtml('<a href="https://www.example.org/">Home on www</a>', "https://example.org/", source({ url: "https://example.org/" })).length, 1);
 });
 
-test("promotions a feed rotates inside its posts are left out of the body", () => {
-  // C-NCAP's feed puts a different podcast or product promotion into each post on every load.
+test("promotions a feed rotates inside its posts are left out of the body and media", async () => {
+  // Microsoft Research's feed puts a different podcast or product promotion into each post on every load.
   const promo = (label: string, name: string) =>
     `<div class="border-bottom border-top mt-5 mb-5 msr-promo text-center alignwide" data-bi-aN="promo">` +
     `<p class="msr-promo__label text-uppercase"><span>${label}</span></p><div class="row"><div class="msr-promo__content">` +
-    `<h2 class="h4">${name}</h2><p>Join C-NCAP researchers.</p><a href="https://example.org/podcast">Listen now</a></div></div></div>`;
-  const post = (p: string) => `<p>Skala is now available in the tools scientists use.</p>${p}<p>From community release to native integration.</p>`;
+    `<img src="https://example.org/${name}.jpg"><h2 class="h4">${name}</h2><p>Join Microsoft researchers.</p><a href="https://example.org/podcast">Listen now</a></div></div></div>`;
+  const post = (p: string) => `<p>Skala is now available in the tools scientists use.</p><img src="/chart.png">${p}<p>From community release to native integration.</p><img data-src="/detail.png">`;
   const a = sanitizeBody(post(promo("PODCAST SERIES", "Ideas")), "https://example.org/post");
-  const b = sanitizeBody(post(promo("", "Harbor Labs")), "https://example.org/post");
+  const b = sanitizeBody(post(promo("", "Foundry Labs")), "https://example.org/post");
   assert.equal(a, b, "the same post whichever promotion it carried");
-  assert.ok(!/PODCAST SERIES|Ideas|Harbor Labs|Listen now/.test(a));
+  assert.ok(!/PODCAST SERIES|Ideas|Foundry Labs|Listen now/.test(a));
   assert.ok(a.includes("native integration"), "the post's own text stays");
+  for (const name of ["Ideas", "Foundry Labs"]) {
+    const html = post(promo("PODCAST SERIES", name));
+    pages["/promo.xml"] = () => `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Research</title><link>https://example.org/post</link><enclosure type="image/jpeg" url="https://example.org/cover.jpg"/><content:encoded><![CDATA[${html}]]></content:encoded></item></channel></rss>`;
+    pages["/promo.atom"] = () => `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Research</title><link href="https://example.org/post"/><content type="html"><![CDATA[${html}]]></content></entry></feed>`;
+    for (const path of ["/promo.xml", "/promo.atom"]) {
+      const [item] = (await fetchRss({ id: "test-feed", config: { feedUrl: site + path, summaryIsBody: true }, participation_mode: "editorial" } as never)).candidates;
+      assert.equal(item!.bodyHtml, a);
+      assert.deepEqual(item!.media, [
+        ...(path === "/promo.xml" ? [{ kind: "image", url: "https://example.org/cover.jpg" }] : []),
+        { kind: "image", url: "https://example.org/chart.png" },
+        { kind: "image", url: "https://example.org/detail.png" },
+      ]);
+    }
+  }
+});
+
+test("related story cards inside feed content do not change the article body or media", async () => {
+  const body = '<p>Seven new models are available.</p><img src="/chart.png">';
+  for (const recommendation of ["Model announcement", "Keynote transcript"]) {
+    const html = `${body}<section><h2>Related Stories</h2><div><article><h3><a href="/recommended">${recommendation}</a></h3><img src="/${recommendation}.png"></article></div></section><p>Published on the official blog.</p>`;
+    pages["/related.xml"] = () => `<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Seven models</title><link>https://example.org/post</link><content:encoded><![CDATA[${html}]]></content:encoded></item></channel></rss>`;
+    const [item] = (await fetchRss({ id: "test-feed", config: { feedUrl: site + "/related.xml", summaryIsBody: true }, participation_mode: "editorial" } as never)).candidates;
+    assert.equal(item!.bodyText, "Seven new models are available. Published on the official blog.");
+    assert.deepEqual(item!.media, [{ kind: "image", url: "https://example.org/chart.png" }]);
+  }
+  const authored = "<section><h2>Related work</h2><p>We compare earlier research.</p></section>";
+  assert.match(sanitizeBody(authored), /We compare earlier research/);
 });
 
 test("a listing that links other articles in its teasers takes only the links that begin a line", () => {
@@ -145,7 +175,7 @@ test("a listing that links other articles in its teasers takes only the links th
   const md = [
     "### [Amodei critics target Trump with hit piece before White House dinner](https://example.org/2026/09/27/amodei)",
     "[![Image 3: Scoop](https://example.org/a.jpg)](https://example.org/2026/09/27/dinner)",
-    "[Scoop: Bosch's CEO to have White House dinner](https://example.org/2026/09/27/dinner)",
+    "[Scoop: Anthropic's Dario Amodei to have White House dinner](https://example.org/2026/09/27/dinner)",
     "[How Ed Sheeran's U.S. tour went off the rails in 3 weeks](https://example.org/2026/09/25/sheeran)[![Image 12: Ed Sheeran](https://example.org/b.jpg)](https://example.org/2026/09/25/sheeran)",
     "Ed Sheeran's two Gillette Stadium shows were canceled Friday, capping a [chaotic three weeks](https://example.org/2026/09/15/sheeran-loop).",
     "**Why it matters:** AI is energy-hungry. [Political divides](https://example.org/2026/09/24/climate-politics) can slow progress.",
@@ -154,7 +184,7 @@ test("a listing that links other articles in its teasers takes only the links th
   const config = { url: "https://r.jina.ai/https://example.org/technology", allowUrlPrefixes: ["https://example.org/2"], linksStartLine: true };
   assert.deepEqual(fromMarkdown(md, "https://example.org", source(config)).map((c) => c.title), [
     "Amodei critics target Trump with hit piece before White House dinner",
-    "Scoop: Bosch's CEO to have White House dinner",
+    "Scoop: Anthropic's Dario Amodei to have White House dinner",
     "How Ed Sheeran's U.S. tour went off the rails in 3 weeks",
   ]);
   assert.equal(fromMarkdown(md, "https://example.org", source({ ...config, linksStartLine: undefined })).length, 5, "without the option prose links count");
@@ -165,7 +195,7 @@ test("feed text that only teases the article is a summary: the page is fetched b
   const [teaser, whole] = read.candidates;
   assert.equal(teaser!.bodyStatus, "pending");
   assert.equal(teaser!.bodyText, null);
-  assert.equal(teaser!.excerpt, "Bosch announced today that it's acquiring Mobileye.");
+  assert.equal(teaser!.excerpt, "AMD announced today that it's acquiring World Labs.");
   assert.equal(whole!.bodyStatus, "ok");
   assert.ok(whole!.bodyText!.length > 1200);
   // Discussion sources only need what the feed says; one a module reads (sources.uses) is read whole.
@@ -232,7 +262,7 @@ test("noise words match whatever their case", () => {
   // 笔记本 is noise, but the lower-case exemption agent keeps a post about an Agent product.
   const source = { config: { ingestNoiseFilter: { dropMarkers: ["笔记本", "iphone"], keepIfMatches: ["agent"] } } } as never;
   const c = (title: string, excerpt: string) => ({ url: "https://example.org/a", title, excerpt }) as never;
-  assert.equal(noiseFiltered(c("华为：正组建团队开发面向国内市场的产品", "与笔记本厂商合作的 Agent 产品"), source), false);
+  assert.equal(noiseFiltered(c("Manus：正组建团队开发面向国内市场的产品", "与笔记本厂商合作的 Agent 产品"), source), false);
   assert.equal(noiseFiltered(c("新款笔记本开售", "首发价 4999 元"), source), true);
   assert.equal(noiseFiltered(c("iPhone 18 开售", ""), source), true);
 });
@@ -297,4 +327,50 @@ test("a source's language is an Accept-Language value, refused by kinds that rea
     }
   }
   for (const kind of ["x_search", "mp_account", "external"] as const) assert.deepEqual(unsupportedConfig(kind, { acceptLanguage: "en" }), ["acceptLanguage"], kind);
+});
+
+const mdSource = source({ url: "https://publisher.example/blog", allowUrlPrefixes: ["https://publisher.example/blog/"] });
+const readRepeated = (labels: string[]) => fromMarkdown(labels.map(label => `[${label}](https://publisher.example/blog/new-release)`).join("\n\n"), "https://publisher.example", mdSource);
+
+test("a repeated article takes its actual headline after an earlier call to action", () => {
+  assert.deepEqual(readRepeated(["Read more", "A new model release", "Read more"]), [{ url: "https://publisher.example/blog/new-release", title: "A new model release" }]);
+});
+
+test("a clean headline replaces a repeated card label that swallowed its whole summary", () => {
+  assert.equal(readRepeated(["An overlong card label with article description. ".repeat(4), "A concise actual headline"])[0]!.title, "A concise actual headline");
+});
+
+test("the first clean headline stays stable and a lone call to action can still be enriched from its detail page", () => {
+  assert.equal(readRepeated(["A clean actual headline", "Another title for the same story", "Read more"])[0]!.title, "A clean actual headline");
+  assert.equal(readRepeated(["Read more"])[0]!.title, "Read more");
+});
+
+test("parentheses in card image URLs cannot enter the headline or make it change with an asset deployment", () => {
+  const headline = "Hallo, Deutschland! Mistral Opens German Hub in Munich";
+  const card = (deployment: string) => `[![Image 5](https://publisher.example/_astro/Linkedin_Mistral02%20(1)_3Uubi.webp?dpl=${deployment}) ![Image 6](https://publisher.example/_astro/Linkedin_Mistral02%20(1)_3Uubi.webp?dpl=${deployment}) Company ## ${headline} September 28, 2026 By Mistral](https://publisher.example/blog/new-release)`;
+  const expected = [{ url: "https://publisher.example/blog/new-release", title: `Company ${headline} September 28, 2026 By Mistral` }];
+  for (const deployment of ["first", "second"]) assert.deepEqual(fromMarkdown(card(deployment), "https://publisher.example", mdSource), expected);
+  assert.deepEqual(fromMarkdown(`[![Image](https://publisher.example/a_(b_(c)).webp)](https://publisher.example/blog/image-only)\n${card("third")}`, "https://publisher.example", mdSource), expected);
+});
+
+test("a listing uses the visible date when its tooltip is not a publication date", () => {
+  const items = fromHtml(pages["/date-post"]!(), site, source({ url: site, itemSelector: "article", publishedAtSelector: "span[title^='Unix:']", publishedAtUtcOffset: "+00:00" }));
+  assert.equal(items[0]!.publishedAt?.toISOString(), "2026-09-11T00:00:00.000Z");
+});
+
+test("a detail date selector reads meta content and an invalid tooltip does not mask visible text", async () => {
+  for (const [publishedAtSelector, expected] of [["meta[name='date']", "2026-09-11T19:58:33.000Z"], ["span", "2026-09-11T00:00:00.000Z"]]) {
+    const item = await fetchDetail(site + "/date-post", source({ detail: { publishedAtSelector, publishedAtAuthoritative: true, publishedAtUtcOffset: "+00:00" } }), { date: true, title: false, summary: false });
+    assert.equal(item.publishedAt?.toISOString(), expected);
+  }
+});
+
+test("generic detail metadata does not promote modified or unlabelled time elements to publication", async () => {
+  const detailSource = source({ detail: { maxFetches: 1 } });
+  for (const path of ["/date-modified", "/date-unlabelled"]) {
+    const detail = await fetchDetail(site + path, detailSource, { date: true, title: false, summary: false });
+    assert.equal(detail.publishedAt, null, path);
+  }
+  const published = await fetchDetail(site + "/date-published", detailSource, { date: true, title: false, summary: false });
+  assert.equal(published.publishedAt?.toISOString(), "2020-02-15T00:00:00.000Z");
 });

@@ -21,6 +21,7 @@ import { modelRoute } from "../editorial/models.ts";
 import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { sql, type Db, type Tx } from "../db.ts";
 import { newShortId, newUuid } from "../lib/ids.ts";
+import { collapseWhitespace } from "../lib/text.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { embeddingsAvailable } from "../providers/embeddings.ts";
@@ -67,7 +68,7 @@ interface ArticleRow {
   discovered_at: Date;
   grouped_at: Date | null;
   body_text: string | null;
-  x_post: { tweetId?: string; replyTo?: string | null; quoted?: { url?: string } | null } | null;
+  x_post: { tweetId?: string; replyTo?: string | null; quoted?: { tweetId?: string | null; url?: string } | null } | null;
   source_id: string;
   source_name: string;
   signal_group_id: string | null;
@@ -117,7 +118,7 @@ async function judgeSignal(articleId: string, query: ReportView, cands: Candidat
 
 async function createStory(db: Db, title: string, at: Date): Promise<number> {
   const cleanTitle = editorialPolicy().sanitizeEventCopy
-    ? editorialPolicy().sanitizeEventCopy!({ title, taiwanContext: true }).title.slice(0, 120)
+    ? editorialPolicy().sanitizeEventCopy!({ title }).title
     : title;
   const [row] = await db<{ id: number }[]>`
     INSERT INTO stories (public_id, title, first_report_at, latest_at, origin)
@@ -136,12 +137,11 @@ async function createFact(db: Db, storyId: number, title: string, frame: Record<
         subject: frame?.subject ?? null,
         action: frame?.action ?? null,
         object: frame?.object ?? null,
-        taiwanContext: true,
       })
     : { title, conditions: rawConditions, subject: frame?.subject ?? null, action: frame?.action ?? null, object: frame?.object ?? null };
   const [row] = await db<{ id: number }[]>`
     INSERT INTO facts (public_id, story_id, title, subject, action, object, conditions, occurred_at, created_at)
-    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${cleaned.title.slice(0, 60)}, ${cleaned.subject}, ${cleaned.action}, ${cleaned.object}, ${cleaned.conditions}, ${occurred}, ${at})
+    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${cleaned.title}, ${cleaned.subject}, ${cleaned.action}, ${cleaned.object}, ${cleaned.conditions}, ${occurred}, ${at})
     RETURNING id`;
   return row!.id;
 }
@@ -195,10 +195,11 @@ export async function syncArticleEventCopyTx(tx: Db, articleId: string): Promise
     }
   }
 
-  const overrideTitle = typeof f.title === "string" && f.title.trim() ? f.title.trim() : null;
-  const ownCleanTitle = overrideTitle ?? (!awaitingReview && analysis?.title_zh?.trim() ? analysis.title_zh.trim() : pub && !withdrawn && pub.title.trim() ? pub.title.trim() : null);
+  const overrideTitle = typeof f.title === "string" && f.title.trim() ? collapseWhitespace(f.title) : null;
+  const ownCleanTitle = overrideTitle ?? (!awaitingReview && analysis?.title_zh?.trim() ? collapseWhitespace(analysis.title_zh) : pub && !withdrawn && pub.title.trim() ? collapseWhitespace(pub.title) : null);
   const frame = !awaitingReview ? ((analysis?.output?.fact ?? null) as Record<string, any> | null) : null;
-  const ownFactCandidate = !withdrawn ? String(overrideTitle || frame?.title || ownCleanTitle || "").trim().slice(0, 60) : "";
+  const frameTitle = typeof frame?.title === "string" ? collapseWhitespace(frame.title) : "";
+  const ownFactCandidate = !withdrawn ? (overrideTitle || frameTitle || ownCleanTitle || "") : "";
 
   const seenFacts = new Set<number>();
   for (const m of memberships) {
@@ -214,7 +215,7 @@ export async function syncArticleEventCopyTx(tx: Db, articleId: string): Promise
         AND p.visibility = 'public'
       ORDER BY (fa2.role = 'primary') DESC, p.first_party DESC, coalesce(p.score, 0) DESC`;
     const soleActive = !withdrawn && peers.length === 0;
-    const fallbackFactTitle = ownFactCandidate || peers[0]?.title?.slice(0, 60) || "";
+    const fallbackFactTitle = ownFactCandidate || (peers[0]?.title ? collapseWhitespace(peers[0].title) : "");
     const targetFactTitle = soleActive && ownFactCandidate ? ownFactCandidate : m.fact_title;
     const rawConditions = soleActive && !suppressOriginal && Array.isArray(frame?.conditions)
       ? frame.conditions.map((c: { text?: string }) => c.text).filter(Boolean).join("；") || null
@@ -228,24 +229,22 @@ export async function syncArticleEventCopyTx(tx: Db, articleId: string): Promise
       subject: soleActive && frame ? (frame.subject ?? null) : m.subject,
       action: soleActive && frame ? (frame.action ?? null) : m.action,
       object: soleActive && frame ? (frame.object ?? null) : m.object,
-      taiwanContext: true,
     });
-    if (
-      cleaned.title !== m.fact_title
-      || cleaned.conditions !== m.conditions
+    const factEvidenceChanged = cleaned.conditions !== m.conditions
       || cleaned.subject !== m.subject
       || cleaned.action !== m.action
-      || cleaned.object !== m.object
-    ) {
+      || cleaned.object !== m.object;
+    if (cleaned.title !== m.fact_title || factEvidenceChanged) {
       await tx`
         UPDATE facts
-        SET title = ${cleaned.title.slice(0, 60)},
+        SET title = ${cleaned.title},
             conditions = ${cleaned.conditions},
             subject = ${cleaned.subject},
             action = ${cleaned.action},
-            object = ${cleaned.object}
+            object = ${cleaned.object},
+            updated_at = now()
         WHERE id = ${factId}`;
-      if (m.story_id !== null) dirtyStories.add(Number(m.story_id));
+      if (m.story_id !== null && factEvidenceChanged) dirtyStories.add(Number(m.story_id));
     }
   }
 
@@ -263,17 +262,16 @@ export async function syncArticleEventCopyTx(tx: Db, articleId: string): Promise
         AND p.visibility = 'public'
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC LIMIT 1`;
     const soleStoryReport = !withdrawn && storyPeers.length === 0 && (m.role === "primary" || m.role === "report");
-    const fallbackStoryTitle = (!withdrawn && (ownFactCandidate || ownCleanTitle) ? (ownFactCandidate || ownCleanTitle!) : storyPeers[0]?.title) || "";
+    const fallbackStoryTitle = (!withdrawn && (ownFactCandidate || ownCleanTitle) ? (ownFactCandidate || ownCleanTitle!) : storyPeers[0]?.title ? collapseWhitespace(storyPeers[0].title) : "") || "";
     const desiredStoryTitle = m.story_origin !== "manual" && soleStoryReport && (ownFactCandidate || ownCleanTitle)
-      ? (ownFactCandidate || ownCleanTitle!).slice(0, 120)
+      ? (ownFactCandidate || ownCleanTitle!)
       : m.story_title;
     const cleanedStory = sanitizer({
       title: desiredStoryTitle,
-      fallbackTitle: fallbackStoryTitle.slice(0, 120),
-      taiwanContext: true,
+      fallbackTitle: fallbackStoryTitle,
     });
     if (cleanedStory.title !== m.story_title) {
-      await tx`UPDATE stories SET title = ${cleanedStory.title.slice(0, 120)}, updated_at = now() WHERE id = ${storyId}`;
+      await tx`UPDATE stories SET title = ${cleanedStory.title}, updated_at = now() WHERE id = ${storyId}`;
       dirtyStories.add(storyId);
     }
   }
@@ -481,11 +479,11 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   const faceCards = async (selection: SelectionValue, ownFact: number | null = null): Promise<{ selection: SelectionValue; into?: CardRow }> => {
     if (!reader || !selection.addsValue) return { selection };
     if (independent) {
-      const echoes = await echoesOnCard(reader);
+      const echoes = await echoesOnCard(reader, ownFact);
       if (echoes.length) replaces = { ids: echoes.map((echo) => echo.article_id), title: reader.view.title };
       return { selection };
     }
-    const article = await ownArticleOnCard(reader);
+    const article = await ownArticleOnCard(reader, ownFact);
     if (article) return { selection: { addsValue: false, reason: alreadyOnCard(article.title) } };
     if (ownFact && await factHasCard(ownFact)) return { selection };
     const card = await seenOnCard(reader, ownFact);
@@ -514,7 +512,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   // nulls from before the value check keep their existing value without buying another judgement.
   if (kept && !recheckSelection) {
     // A retry after the commit below failed still owes the article's replacement; the answers are saved.
-    if (independent) await faceCards({ addsValue: addedValue !== false, reason: "" });
+    if (independent) await faceCards({ addsValue: addedValue !== false, reason: "" }, kept.factId);
     await sql.begin(async (tx) => {
       await markGrouped(articleId, a.revision, undefined, tx);
       await syncArticleEventCopyTx(tx, articleId);
@@ -533,7 +531,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     scope: composite ? "composite" : an.output?.scope === "single" ? "single" : "unknown",
     frame: frame ? { subject: frame.subject, action: frame.action, object: frame.object, occurredAt: frame.occurredAt } : null,
   };
-  const newTitle = String(frame?.title || title).slice(0, 60);
+  // Keep the full fact or report title instead of hard-slicing mid-phrase; display views clamp visually where needed.
+  const newTitle = collapseWhitespace(String(frame?.title ?? "")) || collapseWhitespace(title);
 
   const { sameUrl, referenced } = await relatedPosts(a);
   // The URL settles identity, but an unseen fact still needs its first reading-value decision.
@@ -755,7 +754,7 @@ async function reclaimWaiting(tweetId: string): Promise<number> {
   const posts = await sql<{ id: string }[]>`
     SELECT a.id FROM articles a JOIN sources s ON s.id = a.source_id
     WHERE a.discovered_at > now() - make_interval(hours => ${WAIT_HOURS}) AND ${unattachedSignal}
-      AND (a.x_post->>'replyTo' = ${tweetId} OR substring(a.x_post->'quoted'->>'url' from '/status/([0-9]+)') = ${tweetId})`;
+      AND (a.x_post->>'replyTo' = ${tweetId} OR coalesce(a.x_post->'quoted'->>'tweetId', substring(a.x_post->'quoted'->>'url' from '/status/([0-9]+)')) = ${tweetId})`;
   for (const p of posts) await enqueue(QUEUES.group, { articleId: p.id, signalOnly: true }, { singletonKey: p.id, priority: groupingPriority({ signal: true, historical: false }) });
   return posts.length;
 }
