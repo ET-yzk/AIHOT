@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { beijingDate, beijingTime } from "@aihot/contracts/time";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -11,20 +12,20 @@ after(() => {
 let instance = 0;
 async function reader(starred: unknown[] = []) {
   const values = new Map([["aihot-starred-items", JSON.stringify(starred)]]);
+  const session = new Map<string, string>();
+  let denied = false;
+  const makeStore = (map: Map<string, string>) => ({
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => { if (denied) throw new Error("full"); map.set(key, value); },
+    removeItem: (key: string) => { if (denied) throw new Error("full"); map.delete(key); },
+  });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: {
-      localStorage: {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, value: string) => { values.set(key, value); },
-        removeItem: (key: string) => { values.delete(key); },
-      },
-      matchMedia: () => ({ matches: false }),
-    },
+    value: { localStorage: makeStore(values), sessionStorage: makeStore(session) },
   });
   // Reopening the page starts with an empty snapshot cache.
   const state: typeof import("../app/lib/local-state.ts") = await import(`../app/lib/local-state.ts?test=${instance++}`);
-  return { state, values };
+  return { state, values, setDenied: (v: boolean) => { denied = v; } };
 }
 
 const displayDate = (value: string) => `${beijingDate(value)} ${beijingTime(value)}`;
@@ -68,9 +69,6 @@ test("valid dates are preserved and an import cannot replace an existing bookmar
   assert.equal(saved!.title, existing.title);
   assert.equal(saved!.savedAt, existing.savedAt);
   assert.equal(saved!.publishedAt, existing.publishedAt);
-  // A star saved before category/tags existed still loads; the suggestion ignores the missing values.
-  assert.equal(saved!.category, null);
-  assert.deepEqual(saved!.tags, []);
 });
 
 // Failure cases before changing storage: another tab's writes must survive a cached-tab edit;
@@ -81,48 +79,20 @@ test("a cached tab merges newer saved bookmarks and read marks before writing", 
   state.getReadIds();
   values.set(state.KEYS.starred, JSON.stringify([{ id: "other-tab", title: "Other tab" }, { id: "old", title: "Old" }]));
   values.set(state.KEYS.read, JSON.stringify(["other-tab"]));
-  state.toggleStar({ id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false, category: "regulation", tags: ["政策"] });
+  state.toggleStar({ id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false });
   state.markRead("new");
   assert.deepEqual(state.getStarred().map((s) => s.id), ["new", "other-tab", "old"]);
-  assert.equal(state.getStarred()[0]!.category, "regulation");
-  assert.deepEqual(state.getStarred()[0]!.tags, ["政策"]);
   assert.deepEqual(state.getReadIds(), ["new", "other-tab"]);
 });
 
 test("failed bookmark writes and damaged existing data do not report a successful toggle", async () => {
   const { state, values } = await reader();
-  const item = { id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false, category: null, tags: [] };
+  const item = { id: "new", title: "New", summary: null, sourceName: "", publishedAt: null, score: null, aiSelected: false };
   values.set(state.KEYS.starred, "damaged original data");
   assert.equal(state.toggleStar(item), false);
   assert.equal(values.get(state.KEYS.starred), "damaged original data");
   window.localStorage.setItem = () => { throw new Error("quota"); };
   assert.equal(state.toggleStar(item), false);
-});
-
-test("a retired Mimo preference follows the system and an old backup cannot bring it back", async () => {
-  const { state, values } = await reader();
-  values.set(state.KEYS.theme, "mimo");
-  assert.equal(state.getThemePreference(), null, "the retired theme reads as follow the system");
-  assert.equal(state.exportBundle().theme, "auto");
-  window.matchMedia = () => ({ matches: true }) as unknown as MediaQueryList;
-  assert.equal(state.resolvedTheme(), "dark");
-  window.matchMedia = () => ({ matches: false }) as unknown as MediaQueryList;
-  assert.equal(state.resolvedTheme(), "light");
-  const report = state.importBundle(JSON.stringify({ version: 1, starred: [], read: [], theme: "mimo" }));
-  assert.equal(report.themeApplied, false);
-  assert.equal(values.get(state.KEYS.theme), "mimo", "the old backup leaves the stored value alone");
-});
-
-test("a chosen theme survives export and import as a version-1 backup", async () => {
-  const { state } = await reader();
-  state.setThemePreference("dark");
-  assert.equal(state.getThemePreference(), "dark");
-  const backup = state.exportBundle();
-  assert.equal(backup.theme, "dark");
-  state.setThemePreference("light");
-  const report = state.importBundle(JSON.stringify(backup));
-  assert.equal(report.themeApplied, false, "an import does not replace an existing choice");
-  assert.equal(state.getThemePreference(), "light");
 });
 
 // Readers' browsers already keep their stars, read marks and settings under these names; a renamed key
@@ -136,4 +106,41 @@ test("the storage keys readers already have data under keep their names", async 
   for (const [role, key] of Object.entries(kept)) {
     assert.equal(state.KEYS[role as keyof typeof kept], key, `readers' ${role} data is stored under ${key}; renaming the key loses it`);
   }
+});
+
+test("appearance startup applies a saved browser font before rendering and safely handles invalid storage", async () => {
+  const { state } = await reader();
+  for (const font of ["browser", "bad", null, "denied"]) {
+    const attributes: Record<string, string> = {};
+    runInNewContext(state.APPEARANCE_BOOT_SCRIPT, {
+      localStorage: { getItem: (key: string) => { if (font === "denied") throw new Error("blocked"); return key === state.KEYS.font ? font : "dark"; } },
+      window: { matchMedia: () => ({ matches: false }) },
+      document: { documentElement: { setAttribute: (key: string, value: string) => { attributes[key] = value; } }, querySelectorAll: () => [] },
+    });
+    assert.equal(attributes["data-font"], font === "browser" ? "browser" : "system");
+    assert.equal(attributes["data-theme"], font === "denied" ? "light" : "dark");
+  }
+});
+
+test("font choices survive version-1 backups and denied writes without touching existing reader data", async () => {
+  const { state, setDenied } = await reader();
+  state.setFontPreference("browser");
+  assert.equal(state.getFontPreference(), "browser");
+  const backup = state.exportBundle();
+  assert.equal(backup.version, 1);
+  assert.equal(backup.font, "browser");
+  state.setFontPreference(null);
+  state.importBundle(JSON.stringify({ version: 1, starred: [], read: [], theme: "auto" }));
+  assert.equal(state.getFontPreference(), null, "old backups remain valid");
+  state.importBundle(JSON.stringify(backup));
+  assert.equal(state.getFontPreference(), "browser");
+  state.importBundle(JSON.stringify({ ...backup, font: "system" }));
+  assert.equal(state.getFontPreference(), "browser", "merging does not overwrite the reader's choice");
+  state.setFontPreference(null);
+  setDenied(true);
+  state.setFontPreference("browser");
+  assert.equal(state.getFontPreference(), "browser", "a choice still works in this tab when persistence is blocked");
+  state.setFontPreference(null);
+  assert.equal(state.getFontPreference(), null);
+  setDenied(false);
 });

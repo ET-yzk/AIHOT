@@ -40,7 +40,7 @@ test("invalid source timestamps remain unknown on inserts and revisions", async 
 async function imported(url: string, title = "Imported title") {
   const id = `imp${tag()}`;
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, revision, content_hash, body_text, body_status, processing_state)
-            VALUES (${id}, ${SOURCE}, ${identityKeyForUrl(url)}, ${url}, ${title}, now(), now(), 1, NULL, 'imported body', 'ok', 'analyzed')`;
+            VALUES (${id}, ${SOURCE}, ${identityKeyForUrl(url)}, ${url}, ${title}, now() - interval '1 minute', now() - interval '1 minute', 1, NULL, 'imported body', 'ok', 'analyzed')`;
   return id;
 }
 
@@ -104,16 +104,16 @@ test("simultaneous first reports of one URL create one article", async () => {
 });
 
 test("another source listing the same article records a discovery, not a revision", async () => {
-  // An aggregator lists the English title, a mirror site a Chinese translation of it.
+  // Hacker News：AI 热帖 lists the English title, the buzzing.cc mirror a Chinese translation.
   const url = `https://example.com/listed-twice-${tag()}`;
-  const own = await upsertMaterial({ sourceId: SOURCE, url, title: "One month without updates", excerpt: "own summary", via: "fetch" });
+  const own = await upsertMaterial({ sourceId: SOURCE, url, title: "One month without AI", excerpt: "own summary", via: "fetch" });
   for (let i = 0; i < 3; i++) {
-    const mirror = await upsertMaterial({ sourceId: OTHER, url, title: "没有更新的一个月", excerpt: "译文摘要", via: "fetch" });
+    const mirror = await upsertMaterial({ sourceId: OTHER, url, title: "没有AI的一个月", excerpt: "译文摘要", via: "fetch" });
     assert.deepEqual([mirror.articleId, mirror.revised], [own.articleId, false]);
-    assert.equal((await upsertMaterial({ sourceId: SOURCE, url, title: "One month without updates", excerpt: "own summary", via: "fetch" })).revised, false);
+    assert.equal((await upsertMaterial({ sourceId: SOURCE, url, title: "One month without AI", excerpt: "own summary", via: "fetch" })).revised, false);
   }
   const a = await state(own.articleId);
-  assert.deepEqual([a.revision, a.title], [1, "One month without updates"]);
+  assert.deepEqual([a.revision, a.title], [1, "One month without AI"]);
   const found = await sql<{ source_id: string }[]>`SELECT source_id FROM article_discoveries WHERE article_id = ${own.articleId}`;
   assert.ok(found.some((d) => d.source_id === OTHER), "the other source still counts as a discovery");
 });
@@ -141,8 +141,8 @@ test("a listing's trailing live counters are no revision, its prose numbers are"
 });
 
 test("an article linking to a tweet is stored separately from the tweet", async () => {
-  const tweetId = `${Date.now()}123456`;
-  const url = `https://x.com/byd/status/${tweetId}`;
+  const tweetId = `9000000000008123456`;
+  const url = `https://x.com/openai/status/${tweetId}`;
   const tweet = await upsertMaterial({ sourceId: SOURCE, url, title: "Original tweet", via: "fetch" });
   const article = await upsertMaterial({
     sourceId: OTHER, url: `https://example.com/report-${tag()}?related=${url}`, title: "Independent report", via: "fetch",
@@ -152,7 +152,7 @@ test("an article linking to a tweet is stored separately from the tweet", async 
   assert.equal((await state(tweet.articleId)).title, "Original tweet");
   assert.equal((await state(article.articleId)).title, "Independent report");
   const alias = await upsertMaterial({
-    sourceId: OTHER, url: `https://twitter.com/byd/status/${tweetId}`, title: "Tweet alias", via: "fetch",
+    sourceId: OTHER, url: `https://twitter.com/openai/status/${tweetId}`, title: "Tweet alias", via: "fetch",
   });
   assert.equal(alias.created, false);
   assert.equal(alias.articleId, tweet.articleId);
@@ -170,10 +170,10 @@ test("another source reporting an imported article first does not set its baseli
 });
 
 test("a return to an earlier version is not a revision", async () => {
-  // One listing with two cards for one post ("Company Bosch and Huawei…" / "Bosch and Huawei…").
+  // One listing with two cards for one post ("Company Mistral and Mozilla…" / "Mistral and Mozilla…").
   const url = `https://example.com/two-cards-${tag()}`;
-  const a = { sourceId: SOURCE, url, title: "Company Bosch and Huawei", excerpt: "card", via: "fetch" as const };
-  const b = { ...a, title: "Bosch and Huawei" };
+  const a = { sourceId: SOURCE, url, title: "Company Mistral and Mozilla", excerpt: "card", via: "fetch" as const };
+  const b = { ...a, title: "Mistral and Mozilla" };
   const first = await upsertMaterial(a);
   assert.equal((await upsertMaterial(b)).revised, true, "a version not seen before is a revision");
   await sql`UPDATE articles SET processing_state = 'analyzed' WHERE id = ${first.articleId}`;
@@ -182,8 +182,8 @@ test("a return to an earlier version is not a revision", async () => {
     assert.equal((await upsertMaterial(b)).revised, false, "and to the current one again");
   }
   const s = await state(first.articleId);
-  assert.deepEqual([s.revision, s.title, s.processing_state], [2, "Bosch and Huawei", "analyzed"], "nothing to analyse or publish again");
-  assert.equal((await upsertMaterial({ ...a, title: "Bosch and Huawei, updated" })).revised, true, "a new version still is");
+  assert.deepEqual([s.revision, s.title, s.processing_state], [2, "Mistral and Mozilla", "analyzed"], "nothing to analyse or publish again");
+  assert.equal((await upsertMaterial({ ...a, title: "Mistral and Mozilla, updated" })).revised, true, "a new version still is");
   assert.equal((await state(first.articleId)).revision, 3);
 });
 
@@ -193,7 +193,7 @@ test("an imported article that returns to its baseline is not revised again", as
   const id = await imported(url);
   const base = { sourceId: SOURCE, url, title: "Imported title", bodyText: "Post text. PODCAST SERIES Ideas", via: "fetch" as const };
   assert.equal((await upsertMaterial(base)).revised, false, "baseline");
-  assert.equal((await upsertMaterial({ ...base, bodyText: "Post text. Harbor Labs" })).revised, true);
+  assert.equal((await upsertMaterial({ ...base, bodyText: "Post text. Foundry Labs" })).revised, true);
   assert.equal((await upsertMaterial(base)).revised, false, "the baseline version was seen before");
   assert.equal((await state(id)).revision, 2);
 });
@@ -202,7 +202,7 @@ test("characters lost in transit are no revision, lost or restored", async () =>
   // A feed that garbles a few characters at random on every load: the 盖 of 覆盖 arrives as two U+FFFD, a ， as three.
   const url = `https://example.com/garbled-${tag()}`;
   const excerpt = "新旗舰店覆盖的产品范围更广，包括内衣、家居服、运动服饰、香水及身体护理。";
-  const clean = { sourceId: SOURCE, url, title: "示范品牌重回上海淮海路，中国市场进入扩店阶段", excerpt, via: "fetch" as const };
+  const clean = { sourceId: SOURCE, url, title: "维密重回上海淮海路，中国市场进入扩店阶段", excerpt, via: "fetch" as const };
   const lost = (s: string, from: string, n: number) => s.replace(from, "\uFFFD".repeat(n));
   const garbled = [
     { ...clean, excerpt: lost(excerpt, "盖", 2) },
