@@ -870,4 +870,18 @@ RegPilot 的渲染器要的是内容（导语、编辑分好的区块、按阅�
 验证（2026-11-24）：`npm run typecheck` exit 0；`test:standalone` 289/290（1 条 openssl 环境红）；
 `test:web`（Playwright）**83/83**；整包 **1202/1239**，32 红 = 19 条新增（18 条上游语义/风格 + 1 条上游新增
 的 pg_dump 用例）+ 13 条既有环境红（12 条 pg_dump + 1 条 openssl），基线里 9 条转绿。
+## 2026-11-24 · 第九次合并：上游 `1dcf1db`（本站 PR #482 落地）
+
+这次合并进来的主要就是本站提给上游的那条修复（issue `#481` / PR `#482`）：`json_list` 的 `itemsPath` 取不到数组时，报错带上「路径停在哪一层、那一层有哪些键、响应体 `message`/`msg`/`error` 的原话」。合入为 `16c433f`（作者仍是本站），维护者在其上补了 `1dcf1db`：失败包体常见 "data": null，原来的 `Object.keys(null)` 会抛，新文案被 `Cannot convert undefined or null to object` 顶掉——现在这一层报 `(null)` 或 `(a string)`。
+
+- **合并方式**沿用前八次：`git merge --no-ff upstream/main`，**1 处冲突**，只在 `tests/sources.standalone.test.ts` 的夹具区。本站第八次同步时已把 detail 日期夹具（`/date-post`、`/date-modified`、`/date-unlabelled`、`/date-published`）连同用例挪进 `tests/source-dates.standalone.test.ts`，所以这次**只保留上游新增的 4 个失败包体夹具**（`/error-envelope`、`/odd-envelope`、`/null-envelope`、`/object-items`），那 4 个日期夹具不回填。
+- 一并带进上游另外 3 个提交：`4e03f81` + `9bad98b`（同步引擎）、`65c6550`（site `ENGLISH`，本站 `site.ts` 保留自己的取值），以及 `apps/web` 的 MoreMenu / FontSelect / Sidebar / ThemeSwitch / modules.ts / more.tsx 6 个文件；`@babel/parser` 作为 devDependency 进 `package.json` + `package-lock.json`（本机已装 7.29.9，无需重装）。
+- 文档面跟着上游一起合入：`docs/sources.md` 那句报错描述、`docs/deploy.md` 的对应更新。
+
+验证（本机 Windows，2026-11-24）：
+
+- `npm run typecheck` **exit 0**。
+- `npm run build -w @aihot/web` **exit 0**——**必须先重建**：这次动了 `apps/web/app`，不重建会直接撞 `web-server.ts` 的新鲜度检查（`app/modules.ts is newer than the build`），看起来像测试挂了。
+- `npm run test:web` **83/83**。
+- standalone 全绿；唯一红仍是 `tests/outbound-protocol.standalone.test.ts` 的 `spawn openssl ENOENT`，同步前同样红，环境项。
 
