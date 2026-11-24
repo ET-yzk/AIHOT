@@ -1,5 +1,6 @@
 // Where search engines' fetches go, specified before the implementation:
-// - topic archive pages (/topics/<slug>/page/N) fill the sitemap, though they are reached from the topic page;
+// - topic archive pages (/topics/<slug>/page/N) are noindex and reached from the topic page, so neither the
+//   sitemap nor the notification inventory lists them;
 // - nothing tells an engine what is new, so today's events, selections and reports queue behind old URLs;
 // - pages whose own text is only a summary's worth are advertised to Google, which spends its fetches on them;
 // - keeping those pages from Google also keeps them from the engines that index them, or from notifications;
@@ -22,7 +23,7 @@ const now = Date.now();
 const ago = (hours: number) => new Date(now - hours * HOUR);
 const key = tag();
 const source = `focus-${key}`;
-const id = (name: string) => `${source}-${name}`;
+const sourceB = `focus-b-${key}`;
 
 interface Report {
   at: Date;
@@ -35,17 +36,20 @@ interface Report {
   indexable?: boolean;
   manual?: boolean;
   tags?: string[];
+  /** A second publisher, so an event built from these reports has more than one source. */
+  source?: string;
 }
 
 async function report(name: string, r: Report) {
-  const article = id(name);
+  const sourceId = r.source ?? source;
+  const article = `${sourceId}-${name}`;
   const xPost = r.post === undefined ? null : { text: r.post, handle: "fixture", authorName: "Fixture" };
   await sql`INSERT INTO articles (id,source_id,identity_key,url,title,timeline_at,discovered_at,body_status,body_text,body_html,x_post,x_article)
-    VALUES (${article},${source},${article},${`https://example.org/${article}`},'Fixture',${r.at},${r.at},${r.body === undefined ? "none" : "ok"},
+    VALUES (${article},${sourceId},${article},${`https://example.org/${article}`},'Fixture',${r.at},${r.at},${r.body === undefined ? "none" : "ok"},
       ${r.body ?? null},${r.body === undefined ? null : `<p>${r.body}</p>`},${xPost ? sql.json(xPost) : null},${r.article ? sql.json({ text: r.article }) : null})`;
   await sql`INSERT INTO publications (article_id,source_id,title,summary,url,timeline_at,discovered_at,sort_at,selected,eligible,indexable,
       visible_after,channel,category,body_mode,tags,seo_indexed_at)
-    VALUES (${article},${source},'公开报道','一段转述原文的摘要。',${`https://example.org/${article}`},${r.at},${r.at},${r.at},${r.selected ?? true},true,
+    VALUES (${article},${sourceId},'公开报道','一段转述原文的摘要。',${`https://example.org/${article}`},${r.at},${r.at},${r.at},${r.selected ?? true},true,
       ${r.indexable ?? true},${r.at},${r.channel ?? "news"},'ai-models',${r.bodyMode ?? (r.body === undefined && !r.article ? "summary" : "full")},
       ${r.tags ?? []},${r.manual ? r.at : null})`;
   return article;
@@ -68,7 +72,7 @@ const topic = TOPICS.find((t) => t.entityId) ?? TOPICS[0]!;
 const stories: Record<string, string> = {};
 
 before(async () => {
-  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Focus','rss','T1','editorial')`;
+  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Focus','rss','T1','editorial'),(${sourceB},'Focus B','rss','T1','editorial')`;
   // A topic of three pages, all of it older than the news window.
   for (let n = 0; n < 45; n++) await report(`topic-${n}`, { at: ago(240 + n), body: long, tags: topic.tags });
   Object.assign(ids, {
@@ -83,12 +87,12 @@ before(async () => {
     hidden: await report("hidden", { at: ago(1), indexable: false, selected: false }),
     old: await report("old", { at: ago(72), body: long }),
     storyA: await report("story-a", { at: ago(2), body: long, selected: false, indexable: false }),
-    storyB: await report("story-b", { at: ago(1), body: long, selected: false, indexable: false }),
+    storyB: await report("story-b", { at: ago(1), source: sourceB, body: long, selected: false, indexable: false }),
     lone: await report("lone", { at: ago(1), body: long, selected: false, indexable: false }),
     staleA: await report("stale-a", { at: ago(80), body: long, selected: false, indexable: false }),
-    staleB: await report("stale-b", { at: ago(79), body: long, selected: false, indexable: false }),
+    staleB: await report("stale-b", { at: ago(79), source: sourceB, body: long, selected: false, indexable: false }),
     pairA: await report("pair-a", { at: ago(1), body: long }),
-    pairB: await report("pair-b", { at: ago(2), body: long }),
+    pairB: await report("pair-b", { at: ago(2), source: sourceB, body: long }),
     pairManual: await report("pair-manual", { at: ago(3), body: long, manual: true }),
     single: await report("single", { at: ago(1), body: long }),
   });
@@ -114,12 +118,12 @@ async function file(name: string) {
   return res.body;
 }
 
-test("the sitemap leaves a topic's archive pages to the topic page; notifications keep them", async () => {
+test("neither the sitemap nor notifications list a topic's archive pages", async () => {
   const topics = urls(await file("topics"));
   assert.ok(topics.includes(`/topics/${topic.slug}`));
   assert.ok(!topics.some((path) => path.startsWith(`/topics/${topic.slug}/page/`)), "archive pages are reached from the topic page");
   const inventory = (await loadDiscoveryEntries(new Date())).map((e) => e.loc);
-  assert.ok(inventory.includes(`/topics/${topic.slug}/page/2`) && inventory.includes(`/topics/${topic.slug}/page/3`), "engines are still told when they change");
+  assert.ok(!inventory.some((path) => path.startsWith(`/topics/${topic.slug}/page/`)), "archive pages are noindex: no engine is asked to fetch them");
 });
 
 test("a page whose own text is a summary's worth is kept from Google only, and from the sitemap", async () => {
@@ -197,5 +201,5 @@ test("the news section is served even when nothing is new", async (t) => {
   assert.ok(urls(index).includes("/sitemaps/news.xml"), "an address engines learned does not come and go");
   const xml = await file("news");
   assert.equal(urls(xml).length, 0);
-  assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+  assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9" xmlns:news="http:\/\/www\.google\.com\/schemas\/sitemap-news\/0\.9">/);
 });

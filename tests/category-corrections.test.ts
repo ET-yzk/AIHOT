@@ -10,7 +10,7 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { CATEGORIES, RELEASE } from "@aihot/industry/taxonomy";
 import { dailyMetrics } from "@aihot/backend/reports/compose";
-import { sectionOf } from "@aihot/backend/reports/edition";
+import { sectionKeyOf, sectionOf } from "@aihot/backend/reports/edition";
 import type { EditionEntry } from "@aihot/backend/reports/edition";
 import { QUEUES, getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 
@@ -41,13 +41,13 @@ test("category corrections revise every standard report atomically without selec
   await getBoss(); // the digest check below reads the job table
   const sourceId = `category-${tag()}`;
   await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${sourceId},'Category fixture','rss','T1','editorial')`;
-  const { articleId } = await upsertMaterial({ sourceId, url: `https://example.com/${sourceId}`, title: "开源推理工具", bodyText: "工具正文", bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
+  const { articleId } = await upsertMaterial({ sourceId, url: `https://example.com/${sourceId}`, title: "开源推理工具", bodyText: "工具正文", bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   await sql`INSERT INTO analyses (article_id,input_revision,origin,relevance,category,tags,title_zh,summary_zh,score,selected)
     VALUES (${articleId},1,'rule','pass',${LAUNCH.category},${[LAUNCH.tag, "工信部"]},'开源推理工具','冻结摘要',88,true)`;
   const [story] = await sql`INSERT INTO stories (public_id,title) VALUES (gen_random_uuid(),'工具事件') RETURNING id`;
   const [fact] = await sql`INSERT INTO facts (public_id,title,story_id) VALUES (${`f-${tag()}`},'工具发布',${story!.id}) RETURNING id`;
   await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${fact!.id},${articleId},'report')`;
-  await publishArticle(articleId, { releasedAt: new Date() });
+  await publishArticle(articleId, { releasedAt: new Date(Date.now() - 60_000) });
   const entry = { itemId: articleId, title: "冻结标题", summary: "冻结摘要", sourceId, firstParty: true, role: "官方" };
   const contents = [
     { kind: "daily", key: "2097-01-02", content: { leadItemId: articleId, lead: { title: "冻结头条" }, highlights: [articleId], flashes: [], sections: [{ label: sectionOf(LAUNCH.category), items: [entry] }], metrics: { totalEvents: 1, ...(RELEASE ? { modelsReleased: 1 } : {}) } } },
@@ -75,12 +75,12 @@ test("category corrections revise every standard report atomically without selec
     const c = saved!.content;
     assert.equal(c.leadItemId, articleId);
     if (r.kind === "daily") {
-      assert.deepEqual(c.sections, [{ label: sectionOf(ELSEWHERE), items: [entry] }]);
+      assert.deepEqual(c.sections, [{ key: sectionKeyOf(ELSEWHERE), label: sectionOf(ELSEWHERE), items: [entry] }]);
       assert.deepEqual(c.metrics, releaseFigure({ totalEvents: 1 }));
       assert.deepEqual(c.highlights, [articleId]);
       assert.equal(c.lead.title, "冻结头条");
     } else {
-      assert.deepEqual(c.themes, [{ heading: sectionOf(ELSEWHERE), summary: null, storyRefs: [entry] }]);
+      assert.deepEqual(c.themes, [{ key: sectionKeyOf(ELSEWHERE), heading: sectionOf(ELSEWHERE), summary: null, storyRefs: [entry] }]);
       assert.deepEqual(c.storyOrder, [articleId]);
       assert.equal(c.overview, "保留总述");
     }

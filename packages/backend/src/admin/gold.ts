@@ -82,7 +82,7 @@ async function samples(): Promise<SampleRow[]> {
   return sql<SampleRow[]>`
     SELECT a.id AS case_id, a.title, a.url, a.published_at, a.language,
            coalesce(a.body_text, a.excerpt) AS judged,
-           s.name AS source_name, s.kind AS source_kind, s.tier AS "sourceTier", s.selection_class AS "sourceClass", s.first_party,
+           s.name AS source_name, s.kind AS source_kind, s.tier AS "sourceTier", s.selection_class AS "sourceClass", (s.tier = 'T1') AS first_party,
            an.relevance, an.score::int AS score, an.selected, an.model, an.prompt_version,
            an.reason_zh, an.title_zh, an.summary_zh, an.category,
            g.decision, g.note, g.split, g.threshold AS labelled_threshold, g.model_score AS labelled_score,

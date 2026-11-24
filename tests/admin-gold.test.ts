@@ -29,7 +29,7 @@ after(async () => { await app.close(); await stopBoss(); await closeDb(); });
 async function item(n: number, score: number | null, relevance: "pass" | "block" = "pass") {
   const { articleId } = await upsertMaterial({
     sourceId: SOURCE, url: `https://example.org/${T}-${n}`, title: `Rule change ${n} ${T}`,
-    bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(),
+    bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000),
   });
   if (score !== null || relevance === "block") {
     const selected = relevance !== "block" && score !== null && score >= BAR;

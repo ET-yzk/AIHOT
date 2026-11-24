@@ -90,7 +90,7 @@ function TargetToggle({ t }: { t: AdminSettings["targets"][number] }) {
     return (
       <span className="inline-flex items-center gap-1.5">
         <Button size="sm" tone="secondary" disabled title="该用途的投递尚未接线，暂不可启用">启用</Button>
-        <span className="text-[11.5px] text-ink-4">未接线</span>
+        <span className="text-ui-caption-md text-ink-4">未接线</span>
       </span>
     );
   }

@@ -9,6 +9,16 @@
 
 ---
 
+## 2026-11-24 · 同步后的对齐（上游测试、风格门、本机备份工具）
+
+同一次同步（`dev` ← `main` `005bd78`）之后按上游的测试与门禁逐条对齐；保留的分叉只在车载行业的夹具上。
+
+- **两道风格门合到上游**：`text-[Npx]` 改成设计令牌 `text-ui-<token>`（104 处 / 11 个文件），X 帖与素材 id 里的墙钟时间改成固定过时时间、轮询改用 `scheduler.wait`（60 处 / 12 个文件）。门本身没有为本站开例外。
+- **v1 发布契约改成上游形状**：`reports-feed`、`publication`、`content-publication`、`category-corrections`、`discovery-focus` 按上游的 `id`、空主题丢弃、`source` 三字段重写断言；`admin-gold` 的 `first_party` 改由 `tier = 'T1'` 推出（上游删了那一列，`gold.ts` 本站继续维护）。
+- **本机备份工具**：Windows 上没有 `pg_dump/pg_restore`，测试库在 WSL 里。`PG_CLIENT`（JSON 数组形式的命令前缀）加 `scripts/fork/pg-wsl.mjs`，让备份代码经 WSL 跑真正的 dump/restore；`scripts/fork/dbtest.sh` 发现 PATH 上没有 `pg_dump` 时自动设置。参数经 NUL 分隔文件传入 WSL，连接串里的 `&` 和空格不会被 Windows 命令行拆开；密码仍只走环境变量。
+- **仍是环境红（不是代码问题）**：4 条备份用例需要 `symlink`/`chmod` 造出不可读目录；2 条用 shebang 脚本假扮 `pg_dump`/`tar`（Windows 不能直接执行）；1 条 `&` 连接串仍被拆；`outbound-protocol.standalone` 需要 `openssl`（本机没有）。
+- **验证（2026-11-24 最后一轮）**：`npm run typecheck` 0；`test:standalone` 290/291；`test:web` 83/83；整包 **1228/1240**，7 条红全部在基线内（16 条转绿）。
+
 ## 阶段一 · 开工前置（P1 / P2 / P3）
 
 ### P1 — 收录围栏 `allowUrlPrefixes` / `denyUrlPrefixes` 覆盖分片抓取

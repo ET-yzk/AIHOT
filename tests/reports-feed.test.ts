@@ -24,7 +24,7 @@ const get = async (url: string, headers: Record<string, string> = {}) => {
 
 async function article(n: number): Promise<string> {
   const { articleId } = await upsertMaterial({
-    sourceId: SOURCE, url: `https://example.org/${T}-${n}`, title: `Rule change ${n} ${T}`, bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(),
+    sourceId: SOURCE, url: `https://example.org/${T}-${n}`, title: `Rule change ${n} ${T}`, bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000),
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, score, selected)
             VALUES (${articleId}, 1, 'rule', 'pass', ${FIRST_CATEGORY}, ${`新规变化 ${n}-${T}`}, ${`SUMMARY-${n}-${T}`}, '理由', 90, true)`;
@@ -79,7 +79,7 @@ test("a period with no issues answers an empty index and a 404 latest, not a gue
   assert.equal(latest.status, 404, "an absent period must not fall back to another month");
 });
 
-test("the weekly feed carries the lead, the edited sections and the reading order", async () => {
+test("the weekly feed carries the lead and the edited sections", async () => {
   const [a, b] = [await article(1), await article(2)];
   // The editor's order puts the later citation first; a renderer that ignored storyOrder would flip them.
   await putReport("weekly", WEEKLY, [b, a], entry(a, 1), entry(b, 2));
@@ -92,13 +92,11 @@ test("the weekly feed carries the lead, the edited sections and the reading orde
   assert.equal(r.title.length > 0, true, "the issue names itself");
   assert.equal(r.lead?.title, r.headline, "the issue's lead reaches the renderer as an object, and is the same lead the page shows");
   assert.equal(r.overview, `本期覆盖两周-${T}`);
-  assert.equal(r.sections.length, 2, "both themes are listed, the empty one too: it is edited content");
+  assert.equal(r.sections.length, 1, "a theme without a citation is not a content section");
   assert.equal(r.sections[0].label, "法规与标准");
-  assert.deepEqual(r.sections[0].items.map((i: { itemId: string }) => i.itemId), [a, b]);
-  assert.deepEqual(r.order, [b, a], "reading order is the editor's, not the section order");
-  assert.deepEqual(r.highlights.map((i: { itemId: string }) => i.itemId), [a, b]);
+  assert.deepEqual(r.sections[0].items.map((i: { id: string }) => i.id), [a, b]);
   const cited = r.sections[0].items[0];
-  assert.equal(cited.itemId, a, "each citation names the item it stands for");
+  assert.equal(cited.id, a, "each citation names the item it stands for");
   assert.equal(cited.summary, `SUMMARY-1-${T}`, "and carries its content, not a rendered card");
   assert.ok(cited.links.portal.endsWith(`/items/${a}`), "back link to the permanent page");
   assert.equal(cited.links.original, `https://example.org/${T}-1`, "the original stays attributed");
@@ -124,7 +122,7 @@ test("latest, the index and conditional requests behave across the periodicals",
 
   await putReport("monthly", MONTHLY, []);
   const monthly = JSON.parse((await get(`/api/v1/monthlies/${MONTHLY}`)).body);
-  assert.equal(monthly.report.sections[0].items.length, 0, "a monthly without cited stories still answers");
+  assert.deepEqual(monthly.report.sections, [], "a monthly without cited stories answers with no sections");
 });
 
 test("a period key that is not a real period is refused, and an unknown one is a 404", async () => {
@@ -140,15 +138,12 @@ test("a withdrawn story leaves the issue and cannot stay as its lead", async () 
   const [a, b] = [await article(3), await article(4)];
   await putReport("weekly", WEEKLY, [a, b], entry(a, 3), entry(b, 4));
   const before = JSON.parse((await get(`/api/v1/weeklies/${WEEKLY}`)).body);
-  assert.deepEqual(before.report.sections[0].items.map((i: { itemId: string }) => i.itemId), [a, b]);
-  assert.deepEqual(before.report.order, [a, b], "the editor's reading order lists both while both are public");
+  assert.deepEqual(before.report.sections[0].items.map((i: { id: string }) => i.id), [a, b]);
 
   const { setVisibility } = await import("@aihot/backend/admin/content");
   await setVisibility(a, { visibility: "withdrawn", reason: T, version: 0 }, "test");
   const after = JSON.parse((await get(`/api/v1/weeklies/${WEEKLY}`)).body);
-  assert.deepEqual(after.report.sections[0].items.map((i: { itemId: string }) => i.itemId), [b], "a retracted entry is not republished");
-  assert.deepEqual(after.report.order, [b], "the reading order drops it together with the entry");
-  assert.deepEqual(after.report.highlights.map((i: { itemId: string }) => i.itemId), [b], "nor is it kept among the highlights");
+  assert.deepEqual(after.report.sections[0].items.map((i: { id: string }) => i.id), [b], "a retracted entry is not republished");
   assert.equal(JSON.stringify(after.report).includes(`新规变化 3-${T}`), false, "its words cannot remain anywhere in the issue");
   assert.equal(after.report.lead?.title, `新规变化 4-${T}`, "the lead moves to the entry that is still public");
   await setVisibility(a, { visibility: "public", reason: T, version: 1 }, "test");

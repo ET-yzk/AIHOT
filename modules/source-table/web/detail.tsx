@@ -58,19 +58,19 @@ export default function SourceTableDetailPage() {
 
   return (
     <article className="pb-6">
-      <Link to="/sources" className="inline-flex items-center gap-1 text-[12.5px] text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
+      <Link to="/sources" className="inline-flex items-center gap-1 text-ui-caption-lg text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
 
       <header className="mt-3">
-        <p className="num text-[12.5px] text-ink-3">{data.code ?? "—"}</p>
-        <h1 className="mt-1 text-[26px] font-semibold leading-[1.3] text-ink">{data.title}</h1>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
+        <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
+        <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">
           <LifecycleBadge value={data.lifecycle} />
           <NeutralBadge value={data.certType} />
           <span>{data.region ?? "—"}</span>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {origin?.value ? (
-            <a href={origin.value as string} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-[12.5px] text-ink-2 hover:border-accent hover:text-accent">
+            <a href={origin.value as string} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-ui-caption-lg text-ink-2 hover:border-accent hover:text-accent">
               打开原文 ↗
             </a>
           ) : null}
@@ -78,27 +78,27 @@ export default function SourceTableDetailPage() {
       </header>
 
       <section className="mt-6">
-        <h2 className="text-[13px] font-semibold tracking-[0.04em] text-ink-4">摘要与影响</h2>
-        <p className="mt-3 text-[15px] leading-[1.8] text-ink-2">{summary?.value ?? <span className="text-ink-4">—</span>}</p>
+        <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">摘要与影响</h2>
+        <p className="mt-3 text-ui-body leading-[1.8] text-ink-2">{summary?.value ?? <span className="text-ink-4">—</span>}</p>
         {impact?.value ? (
           <div className="mt-4 border-l-2 border-accent pl-3">
-            <p className="text-[12px] tracking-[0.04em] text-ink-4">对我们意味着什么</p>
-            <p className="mt-1 text-[14px] leading-[1.75] text-ink-2">{impact.value}</p>
+            <p className="text-ui-caption tracking-[0.04em] text-ink-4">对我们意味着什么</p>
+            <p className="mt-1 text-ui-body-sm leading-[1.75] text-ink-2">{impact.value}</p>
           </div>
         ) : null}
       </section>
 
       <section className="mt-7">
-        <h2 className="text-[13px] font-semibold tracking-[0.04em] text-ink-4">关键日期</h2>
+        <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">关键日期</h2>
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {dates.map((field) => (
             <div key={field.label} className="rounded-tile border border-line bg-surface px-3 py-2">
-              <dt className="text-[11.5px] text-ink-4">{field.label}</dt>
-              <dd className="num mt-1 text-[13px] text-ink-2">{dateText(Array.isArray(field.value) ? null : field.value)}</dd>
+              <dt className="text-ui-caption-md text-ink-4">{field.label}</dt>
+              <dd className="num mt-1 text-ui-label text-ink-2">{dateText(Array.isArray(field.value) ? null : field.value)}</dd>
             </div>
           ))}
         </dl>
-        <div className="mt-3 flex items-center gap-2 text-[12.5px] text-ink-3">
+        <div className="mt-3 flex items-center gap-2 text-ui-caption-lg text-ink-3">
           <span className="text-ink-4">生命周期阶段</span>
           <LifecycleBadge value={lifecycle?.value as string | null} />
         </div>
@@ -108,7 +108,7 @@ export default function SourceTableDetailPage() {
         .filter((section) => section.title !== "摘要与影响" && section.title !== "关键日期")
         .map((section) => (
           <section key={section.title} className="mt-7">
-            <h2 className="text-[13px] font-semibold tracking-[0.04em] text-ink-4">{section.title}</h2>
+            <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">{section.title}</h2>
             <dl className="mt-2">
               {section.fields.map((field) => (
                 <FieldRow key={field.label} label={field.label}>{value(field)}</FieldRow>
@@ -118,14 +118,14 @@ export default function SourceTableDetailPage() {
         ))}
 
       <details className="mt-7 rounded-card border border-line bg-surface px-3 py-2">
-        <summary className="cursor-pointer text-[12.5px] text-ink-3 marker:text-ink-4">元数据 · 信源与维护信息</summary>
+        <summary className="cursor-pointer text-ui-caption-lg text-ink-3 marker:text-ink-4">元数据 · 信源与维护信息</summary>
         <div className="mt-2">
           {(["信源与印证", "维护记录"] as const).map((group) => {
             const rows = meta.filter((f) => f.metaGroup === group);
             if (rows.length === 0) return null;
             return (
               <div key={group} className="mt-3 first:mt-1">
-                <h3 className="text-[12px] text-ink-4">{group}</h3>
+                <h3 className="text-ui-caption text-ink-4">{group}</h3>
                 <dl className="mt-1">
                   {rows.map((field) => (
                     <FieldRow key={field.label} label={field.label}>{value(field)}</FieldRow>
@@ -136,7 +136,7 @@ export default function SourceTableDetailPage() {
           })}
           {data.extra.length > 0 && (
             <div className="mt-3">
-              <h3 className="text-[12px] text-ink-4">其他字段</h3>
+              <h3 className="text-ui-caption text-ink-4">其他字段</h3>
               <dl className="mt-1">
                 {data.extra.map((field) => (
                   <FieldRow key={field.label} label={field.label}>{field.value}</FieldRow>

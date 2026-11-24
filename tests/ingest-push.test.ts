@@ -33,7 +33,7 @@ async function push(from: string, body: unknown, token: string | null = TOKEN): 
 }
 
 const created = async (from: string, body: unknown) => (await push(from, body)).json?.created;
-const item = (n: number, over: Record<string, unknown> = {}) => ({ title: `Notice ${n} ${T}`, url: `https://example.org/${T}/${n}`, publishedAt: new Date().toISOString(), ...over });
+const item = (n: number, over: Record<string, unknown> = {}) => ({ title: `Notice ${n} ${T}`, url: `https://example.org/${T}/${n}`, publishedAt: new Date(Date.now() - 60_000).toISOString(), ...over });
 const url = (n: number) => `https://example.org/${T}/${n}`;
 const sourceRow = async (id = SOURCE) =>
   (await sql<{ kind: string; participation_mode: string; tier: string; tags: string[]; name: string }[]>`

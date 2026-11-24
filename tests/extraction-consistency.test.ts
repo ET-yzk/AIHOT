@@ -1,4 +1,5 @@
 import { pollFor } from "./poll.ts";
+import { scheduler } from "node:timers/promises";
 // Failure cases: two workers finish the same extraction; a report revises the article while a page
 // or X Article is in flight; an obsolete empty response marks new input unconfirmed; an admin
 // repeats extraction of unchanged HTML. Neither content nor revision history may go backwards.
@@ -234,7 +235,7 @@ test("a spent Jina window leaves the body pending and requeues without spending 
     const deadline = Date.now() + 20_000;
     while ((await sql`SELECT state FROM pgboss.job WHERE id=${job}`)[0]?.state !== "completed") {
       assert.ok(Date.now() < deadline, "the extraction worker did not finish");
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await scheduler.wait(20);
     }
   } finally {
     await sql`UPDATE budgets SET per_minute=1000,per_hour=1000,per_day=1000 WHERE service='jina'`;

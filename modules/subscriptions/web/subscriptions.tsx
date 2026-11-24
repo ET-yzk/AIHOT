@@ -72,8 +72,8 @@ function Check({ checked, onChange, label, hint }: { checked: boolean; onChange:
     <label className="flex cursor-pointer items-start gap-3 py-2.5">
       <input type="checkbox" checked={checked} onChange={onChange} className="mt-1 size-4 shrink-0 accent-accent" />
       <span className="min-w-0">
-        <span className="block text-[15px] font-medium text-ink">{label}</span>
-        {hint && <span className="mt-0.5 block text-[12.5px] leading-relaxed text-ink-4">{hint}</span>}
+        <span className="block text-ui-body font-medium text-ink">{label}</span>
+        {hint && <span className="mt-0.5 block text-ui-caption-lg leading-relaxed text-ink-4">{hint}</span>}
       </span>
     </label>
   );
@@ -84,8 +84,8 @@ function Scope({ checked, onChange, label, hint }: { checked: boolean; onChange:
     <label className="flex cursor-pointer items-start gap-3 py-2.5">
       <input type="radio" name="subscription-scope" checked={checked} onChange={onChange} className="mt-1 size-4 shrink-0 accent-accent" />
       <span className="min-w-0">
-        <span className="block text-[15px] font-medium text-ink">{label}</span>
-        <span className="mt-0.5 block text-[12.5px] leading-relaxed text-ink-4">{hint}</span>
+        <span className="block text-ui-body font-medium text-ink">{label}</span>
+        <span className="mt-0.5 block text-ui-caption-lg leading-relaxed text-ink-4">{hint}</span>
       </span>
     </label>
   );
@@ -208,14 +208,14 @@ export default function SubscriptionsPage() {
     <div className="mx-auto max-w-[var(--page-max-reading)] pb-12">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="订阅" />
       <header className="pb-4 pt-3 lg:pt-1">
-        <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">订阅</h1>
-        <p className="mt-1.5 text-[13px] text-ink-3">{`${SITE.name} 的日报、周报和月报，可以直接发到你的飞书单聊。`}</p>
+        <h1 className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">订阅</h1>
+        <p className="mt-1.5 text-ui-label text-ink-3">{`${SITE.name} 的日报、周报和月报，可以直接发到你的飞书单聊。`}</p>
       </header>
 
       {!me ? (
         <section className="card p-5">
-          <h2 className="text-[17px] font-semibold text-ink">用飞书登录，订阅 {SITE.name}</h2>
-          <p className="mt-2 text-[14px] leading-relaxed text-ink-3">
+          <h2 className="text-ui-subheading-sm font-semibold text-ink">用飞书登录，订阅 {SITE.name}</h2>
+          <p className="mt-2 text-ui-body-sm leading-relaxed text-ink-3">
             登录后可以选择只收日报、周报或月报，也可以只看你关心的分类和主题。报告会以飞书卡片发到你的单聊。
             阅读和收藏不需要登录，收藏仍然只保存在这台设备上。
           </p>
@@ -224,10 +224,10 @@ export default function SubscriptionsPage() {
               用飞书登录
             </a>
           ) : (
-            <p className="mt-4 text-[13px] text-ink-4">管理员还没有配置飞书登录，暂时不能订阅。</p>
+            <p className="mt-4 text-ui-label text-ink-4">管理员还没有配置飞书登录，暂时不能订阅。</p>
           )}
-          {loginError === "failed" && <p className="mt-3 text-[13px] text-hot">登录没有完成，请再试一次。</p>}
-          {loginError === "unconfigured" && <p className="mt-3 text-[13px] text-ink-4">管理员还没有配置飞书登录。</p>}
+          {loginError === "failed" && <p className="mt-3 text-ui-label text-hot">登录没有完成，请再试一次。</p>}
+          {loginError === "unconfigured" && <p className="mt-3 text-ui-label text-ink-4">管理员还没有配置飞书登录。</p>}
         </section>
       ) : (
         <div className="space-y-4">
@@ -236,16 +236,16 @@ export default function SubscriptionsPage() {
               {me.user.avatarUrl ? (
                 <img src={me.user.avatarUrl} alt="" referrerPolicy="no-referrer" className="size-10 rounded-full object-cover" />
               ) : (
-                <span className="flex size-10 items-center justify-center rounded-full bg-accent-soft text-[16px] font-semibold text-accent">
+                <span className="flex size-10 items-center justify-center rounded-full bg-accent-soft text-ui-body-lg font-semibold text-accent">
                   {name.slice(0, 1)}
                 </span>
               )}
               <div className="min-w-0">
-                <p className="truncate text-[16px] font-semibold text-ink">{name}</p>
-                <p className="text-[12.5px] text-ink-4">已用飞书登录</p>
+                <p className="truncate text-ui-body-lg font-semibold text-ink">{name}</p>
+                <p className="text-ui-caption-lg text-ink-4">已用飞书登录</p>
               </div>
             </div>
-            <button type="button" onClick={logout} className="text-[12.5px] text-ink-3 transition-colors hover:text-accent">
+            <button type="button" onClick={logout} className="text-ui-caption-lg text-ink-3 transition-colors hover:text-accent">
               退出登录
             </button>
           </section>
@@ -265,13 +265,13 @@ export default function SubscriptionsPage() {
           </section>
 
           <section className="card px-4 py-2">
-            <h2 className="pt-2 text-[15px] font-semibold text-ink">推什么内容</h2>
+            <h2 className="pt-2 text-ui-body font-semibold text-ink">推什么内容</h2>
             <Scope checked={form.scope === "all"} onChange={() => set("scope", "all")} label="全部内容" hint="每期都发；这一期没有大事时，也会收到一句说明。" />
             <Scope checked={form.scope === "categories"} onChange={() => set("scope", "categories")} label="只看这些分类" hint="只发包含所选分类的期；没有就不发。" />
             {form.scope === "categories" && (
               <div className="grid grid-cols-2 gap-2 pb-3 pl-7 sm:grid-cols-3">
                 {options.categories.map((c) => (
-                  <label key={c.key} className={`flex cursor-pointer items-center gap-2 rounded-card border px-3 py-2.5 text-[14px] transition-colors ${form.categories.includes(c.key) ? "border-accent/40 bg-accent-soft text-accent" : "border-line-soft bg-surface text-ink-2 hover:border-line-strong"}`}>
+                  <label key={c.key} className={`flex cursor-pointer items-center gap-2 rounded-card border px-3 py-2.5 text-ui-body-sm transition-colors ${form.categories.includes(c.key) ? "border-accent/40 bg-accent-soft text-accent" : "border-line-soft bg-surface text-ink-2 hover:border-line-strong"}`}>
                     <input type="checkbox" checked={form.categories.includes(c.key)} onChange={() => toggleCategory(c.key)} className="size-4 accent-accent" />
                     {c.label}
                   </label>
@@ -286,10 +286,10 @@ export default function SubscriptionsPage() {
                   if (topics.length === 0) return null;
                   return (
                     <div key={g.key}>
-                      <h3 className="pb-1.5 pt-2 text-[12.5px] font-semibold text-ink-3">{g.name}</h3>
+                      <h3 className="pb-1.5 pt-2 text-ui-caption-lg font-semibold text-ink-3">{g.name}</h3>
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {topics.map((t) => (
-                          <label key={t.slug} className={`flex cursor-pointer items-center gap-2 rounded-card border px-3 py-2.5 text-[14px] transition-colors ${form.topics.includes(t.slug) ? "border-accent/40 bg-accent-soft text-accent" : "border-line-soft bg-surface text-ink-2 hover:border-line-strong"}`}>
+                          <label key={t.slug} className={`flex cursor-pointer items-center gap-2 rounded-card border px-3 py-2.5 text-ui-body-sm transition-colors ${form.topics.includes(t.slug) ? "border-accent/40 bg-accent-soft text-accent" : "border-line-soft bg-surface text-ink-2 hover:border-line-strong"}`}>
                             <input type="checkbox" checked={form.topics.includes(t.slug)} onChange={() => toggleTopic(t.slug)} className="size-4 accent-accent" />
                             {t.name}
                           </label>
@@ -305,8 +305,8 @@ export default function SubscriptionsPage() {
           <section className="card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-[15px] font-semibold text-ink">根据我的收藏推荐</h2>
-                <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-4">
+                <h2 className="text-ui-body font-semibold text-ink">根据我的收藏推荐</h2>
+                <p className="mt-0.5 text-ui-caption-lg leading-relaxed text-ink-4">
                   只读取这台设备上的收藏，点一下才会把条目编号发给服务器统计分类和主题；不会保存你的收藏。
                 </p>
               </div>
@@ -316,14 +316,14 @@ export default function SubscriptionsPage() {
             </div>
             {suggestion && (
               <div className="mt-3 rounded-card border border-line-soft bg-bg-sunk p-3">
-                <p className="text-[13px] text-ink-3">根据 {suggestion.total} 条收藏：</p>
+                <p className="text-ui-label text-ink-3">根据 {suggestion.total} 条收藏：</p>
                 {suggestion.categories.length > 0 && (
                   <div className="mt-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-ink">分类</span>
-                      <button type="button" onClick={adoptCategories} className="text-[12.5px] text-accent hover:underline">采用分类</button>
+                      <span className="text-ui-label font-medium text-ink">分类</span>
+                      <button type="button" onClick={adoptCategories} className="text-ui-caption-lg text-accent hover:underline">采用分类</button>
                     </div>
-                    <p className="mt-1 text-[12.5px] leading-relaxed text-ink-4">
+                    <p className="mt-1 text-ui-caption-lg leading-relaxed text-ink-4">
                       {suggestion.categories.map((c) => `${c.label} ${c.count}`).join(" · ")}
                     </p>
                   </div>
@@ -331,15 +331,15 @@ export default function SubscriptionsPage() {
                 {suggestion.topics.length > 0 && (
                   <div className="mt-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-ink">主题</span>
-                      <button type="button" onClick={adoptTopics} className="text-[12.5px] text-accent hover:underline">采用主题</button>
+                      <span className="text-ui-label font-medium text-ink">主题</span>
+                      <button type="button" onClick={adoptTopics} className="text-ui-caption-lg text-accent hover:underline">采用主题</button>
                     </div>
-                    <p className="mt-1 text-[12.5px] leading-relaxed text-ink-4">
+                    <p className="mt-1 text-ui-caption-lg leading-relaxed text-ink-4">
                       {suggestion.topics.map((t) => `${t.name} ${t.count}`).join(" · ")}
                     </p>
                   </div>
                 )}
-                {suggestion.total === 0 && <p className="mt-1 text-[12.5px] text-ink-4">这些收藏暂时没有可用的分类或主题。</p>}
+                {suggestion.total === 0 && <p className="mt-1 text-ui-caption-lg text-ink-4">这些收藏暂时没有可用的分类或主题。</p>}
               </div>
             )}
           </section>
@@ -348,18 +348,18 @@ export default function SubscriptionsPage() {
             <button type="button" onClick={save} disabled={busy} className={buttonClass("primary")}>保存</button>
             <button type="button" onClick={sendTest} disabled={busy} className={buttonClass("secondary")}>发送测试消息</button>
           </div>
-          {notice && <p role="status" className={`text-[13px] ${notice.kind === "ok" ? "text-accent" : "text-hot"}`}>{notice.text}</p>}
+          {notice && <p role="status" className={`text-ui-label ${notice.kind === "ok" ? "text-accent" : "text-hot"}`}>{notice.text}</p>}
 
           <section className="card p-4">
-            <h2 className="text-[15px] font-semibold text-ink">最近推送</h2>
+            <h2 className="text-ui-body font-semibold text-ink">最近推送</h2>
             {me.deliveries.length === 0 ? (
-              <p className="mt-2 text-[13px] text-ink-4">还没有推送记录。下一期出刊后，这里会显示结果。</p>
+              <p className="mt-2 text-ui-label text-ink-4">还没有推送记录。下一期出刊后，这里会显示结果。</p>
             ) : (
               <ul className="mt-1 divide-y divide-line-soft">
                 {me.deliveries.map((d) => {
                   const note = deliveryNote(d);
                   return (
-                    <li key={`${d.kind}:${d.reportKey}`} className="py-2.5 text-[13px]">
+                    <li key={`${d.kind}:${d.reportKey}`} className="py-2.5 text-ui-label">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <a href={d.reportUrl} className="font-medium text-ink transition-colors hover:text-accent">
                           {REPORT_NAMES[d.kind]} · {d.reportKey}
@@ -367,7 +367,7 @@ export default function SubscriptionsPage() {
                         <span className="text-ink-3">{STATUS[d.status]}</span>
                         <span className="text-ink-4">{fullDateTime(d.sentAt ?? d.createdAt)}</span>
                       </div>
-                      {note && <p className="mt-0.5 text-[12px] text-ink-4">{note}</p>}
+                      {note && <p className="mt-0.5 text-ui-caption text-ink-4">{note}</p>}
                     </li>
                   );
                 })}
@@ -376,7 +376,7 @@ export default function SubscriptionsPage() {
           </section>
 
           <div className="flex justify-end">
-            <button type="button" onClick={remove} className="text-[12.5px] text-ink-4 transition-colors hover:text-hot">
+            <button type="button" onClick={remove} className="text-ui-caption-lg text-ink-4 transition-colors hover:text-hot">
               删除我的订阅数据
             </button>
           </div>

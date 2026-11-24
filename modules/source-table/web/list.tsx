@@ -30,7 +30,7 @@ const SORTS: Array<{ key: string; label: string }> = [
 const SIZES = [15, 30, 50];
 // The server's default (read.ts DEFAULT_PAGE_SIZE): leaving it out of the URL keeps links short.
 const DEFAULT_SIZE = 30;
-const CONTROL = "h-9 rounded-full border border-line-strong bg-surface px-3.5 text-[13px] text-ink-2 transition-colors hover:border-ink-4 focus:border-accent focus:outline-none";
+const CONTROL = "h-9 rounded-full border border-line-strong bg-surface px-3.5 text-ui-label text-ink-2 transition-colors hover:border-ink-4 focus:border-accent focus:outline-none";
 const PANEL = "absolute z-30 mt-2 rounded-panel border border-line bg-surface shadow-xl";
 
 function queryString(searchParams: URLSearchParams): string {
@@ -134,7 +134,7 @@ function SortMenu({ sort }: { sort: string }) {
                     next.delete("page");
                     navigate(`/sources?${next.toString()}`);
                   }}
-                  className={`flex w-full items-center justify-between rounded-tile px-2.5 py-1.5 text-left text-[13px] transition-colors ${selected ? "bg-accent-soft text-accent-ink" : "text-ink-2 hover:bg-well hover:text-ink"}`}
+                  className={`flex w-full items-center justify-between rounded-tile px-2.5 py-1.5 text-left text-ui-label transition-colors ${selected ? "bg-accent-soft text-accent-ink" : "text-ink-2 hover:bg-well hover:text-ink"}`}
                 >
                   {option.label}
                   {selected && <IconCheck size={14} />}
@@ -153,7 +153,7 @@ function PageLink({ to, children, current }: { to: string; children: React.React
     <Link
       to={to}
       aria-current={current ? "page" : undefined}
-      className={`inline-flex h-8 min-w-8 items-center justify-center rounded-control border px-2 text-[13px] transition-colors ${current ? "border-accent/35 bg-accent-soft text-accent-ink" : "border-transparent text-ink-3 hover:border-line-strong hover:text-ink"}`}
+      className={`inline-flex h-8 min-w-8 items-center justify-center rounded-control border px-2 text-ui-label transition-colors ${current ? "border-accent/35 bg-accent-soft text-accent-ink" : "border-transparent text-ink-3 hover:border-line-strong hover:text-ink"}`}
     >
       {children}
     </Link>
@@ -225,10 +225,10 @@ export default function SourceTablePage() {
       <div className="shrink-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">法规信源</h1>
-          <p className="mt-1 text-[14px] text-ink-4">车载法规与测评规程台账：谁在管哪些法规、管到哪一步。</p>
+          <h1 className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">法规信源</h1>
+          <p className="mt-1 text-ui-body-sm text-ink-4">车载法规与测评规程台账：谁在管哪些法规、管到哪一步。</p>
         </div>
-        <p className="num text-[12.5px] text-ink-4">共 {data.total} 条</p>
+        <p className="num text-ui-caption-lg text-ink-4">共 {data.total} 条</p>
       </div>
 
       <form method="get" action="/sources" className="mt-4 flex flex-wrap items-center gap-2">
@@ -237,11 +237,11 @@ export default function SourceTablePage() {
           name="q"
           defaultValue={q}
           placeholder="搜索法规编号、名称、发布机构…"
-          className={`${CONTROL} min-w-[220px] flex-1 text-[13.5px] text-ink placeholder:text-ink-4`}
+          className={`${CONTROL} min-w-[220px] flex-1 text-ui-label-lg text-ink placeholder:text-ink-4`}
         />
         <details ref={filters} className="relative">
           <summary className={`${CONTROL} inline-flex cursor-pointer list-none items-center gap-1.5 select-none`}>
-            筛选{active.length > 0 ? <span className="rounded-full bg-accent px-1.5 text-[11px] text-accent-contrast">{active.length}</span> : null}
+            筛选{active.length > 0 ? <span className="rounded-full bg-accent px-1.5 text-ui-caption-sm text-accent-contrast">{active.length}</span> : null}
           </summary>
           <div className={`${PANEL} right-0 max-h-[70vh] w-[300px] overflow-auto p-3`}>
             {FILTERS.map(({ key, label, facet }) => {
@@ -249,12 +249,12 @@ export default function SourceTablePage() {
               if (options.length === 0) return null;
               return (
                 <fieldset key={key} className="mb-3 last:mb-0">
-                  <legend className="mb-1 text-[12px] text-ink-4">{label}</legend>
+                  <legend className="mb-1 text-ui-caption text-ink-4">{label}</legend>
                   <div className="flex flex-wrap gap-x-3 gap-y-1">
                     {options.map((option) => {
                       const checked = searchParams.getAll(key).includes(option.value);
                       return (
-                        <label key={option.value} className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2">
+                        <label key={option.value} className="inline-flex items-center gap-1.5 text-ui-caption-lg text-ink-2">
                           <input type="checkbox" name={key} value={option.value} defaultChecked={checked} className="accent-[var(--accent)]" />
                           {option.value}
                         </label>
@@ -265,8 +265,8 @@ export default function SourceTablePage() {
               );
             })}
             <div className="flex items-center justify-between gap-2 border-t border-line-soft pt-2">
-              <Link to="/sources" className="text-[12px] text-ink-4 hover:text-accent">清除全部</Link>
-              <button type="submit" className="h-8 rounded-control bg-accent px-3 text-[12.5px] text-accent-contrast">查看结果</button>
+              <Link to="/sources" className="text-ui-caption text-ink-4 hover:text-accent">清除全部</Link>
+              <button type="submit" className="h-8 rounded-control bg-accent px-3 text-ui-caption-lg text-accent-contrast">查看结果</button>
             </div>
           </div>
         </details>
@@ -274,12 +274,12 @@ export default function SourceTablePage() {
         <SortMenu sort={sort} />
         {searchParams.get("size") && <input type="hidden" name="size" value={searchParams.get("size") as string} />}
         <noscript>
-          <button type="submit" className="h-9 rounded-full border border-line-strong px-3 text-[13px] text-ink-2">应用</button>
+          <button type="submit" className="h-9 rounded-full border border-line-strong px-3 text-ui-label text-ink-2">应用</button>
         </noscript>
       </form>
 
       {active.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-ui-caption-lg">
           {active.map((chip) => (
             <Link
               key={chip.key + chip.value}
@@ -306,7 +306,7 @@ export default function SourceTablePage() {
           <table className="w-full min-w-[980px] table-fixed border-collapse text-left">
             <Columns />
             <thead>
-              <tr className="border-b border-line text-[11.5px] tracking-[0.06em] text-ink-4">
+              <tr className="border-b border-line text-ui-caption-md tracking-[0.06em] text-ink-4">
                 <th className="py-2 pr-3 font-normal">法规编号</th>
                 <th className="py-2 pr-3 font-normal">法规全称</th>
                 <th className="py-2 pr-3 font-normal">地区</th>
@@ -325,7 +325,7 @@ export default function SourceTablePage() {
       {data.total === 0 ? (
         <div className="mt-6 lg:card">
           <EmptyState title={hasFilters ? "没有符合条件的法规" : "还没有同步到法规"}>
-            <p className="text-[13px] text-ink-4">
+            <p className="text-ui-label text-ink-4">
               {hasFilters ? "换个条件试试，或者" : "数据从飞书「信源表_v2.0」同步过来，同步完成后这里会自动出现。"}
               {hasFilters && <Link to="/sources" className="ml-1 text-accent hover:underline">看全部</Link>}
             </p>
@@ -340,24 +340,24 @@ export default function SourceTablePage() {
                 {data.items.map((item) => (
                   <tr key={item.slug} className="border-b border-line-soft align-middle hover:bg-bg-muted/60">
                     <td className="py-2.5 pr-3">
-                      <Link to={itemTitleHref(item)} className="num block truncate text-[12.5px] text-ink-2 hover:text-accent hover:underline" title={item.code ?? ""}>
+                      <Link to={itemTitleHref(item)} className="num block truncate text-ui-caption-lg text-ink-2 hover:text-accent hover:underline" title={item.code ?? ""}>
                         {item.code ?? "—"}
                       </Link>
                     </td>
                     <td className="py-2.5 pr-3">
-                      <Link to={itemTitleHref(item)} className="block truncate text-[13.5px] text-ink hover:text-accent" title={item.title}>
+                      <Link to={itemTitleHref(item)} className="block truncate text-ui-label-lg text-ink hover:text-accent" title={item.title}>
                         {item.title}
                       </Link>
                     </td>
                     <td className="py-2.5 pr-3">
-                      <span className="block truncate text-[12.5px] text-ink-3" title={item.region ?? ""}>{item.region ?? "—"}</span>
+                      <span className="block truncate text-ui-caption-lg text-ink-3" title={item.region ?? ""}>{item.region ?? "—"}</span>
                     </td>
                     <td className="py-2.5 pr-3"><LifecycleBadge value={item.lifecycle} /></td>
                     <td className="py-2.5 pr-3"><TagList values={item.businessCategories.slice(0, 2)} extra={item.businessCategories.length - 2} /></td>
-                    <td className="num whitespace-nowrap py-2.5 pr-3 text-[12.5px] text-ink-3">{dateText(item.publishedOn)}</td>
-                    <td className="num whitespace-nowrap py-2.5 pr-3 text-[12.5px] text-ink-3">{dateText(item.effectiveOn)}</td>
+                    <td className="num whitespace-nowrap py-2.5 pr-3 text-ui-caption-lg text-ink-3">{dateText(item.publishedOn)}</td>
+                    <td className="num whitespace-nowrap py-2.5 pr-3 text-ui-caption-lg text-ink-3">{dateText(item.effectiveOn)}</td>
                     <td className="py-2.5">
-                      <span className="block truncate text-[12.5px] text-ink-3" title={item.publishOrg ?? ""}>{item.publishOrg ?? "—"}</span>
+                      <span className="block truncate text-ui-caption-lg text-ink-3" title={item.publishOrg ?? ""}>{item.publishOrg ?? "—"}</span>
                     </td>
                   </tr>
                 ))}
@@ -370,11 +370,11 @@ export default function SourceTablePage() {
               <li key={item.slug}>
                 <Link to={itemTitleHref(item)} className="block rounded-card border border-line bg-surface p-3">
                   <span className="flex items-start justify-between gap-2">
-                    <span className="num text-[12px] text-ink-3">{item.code ?? "—"}</span>
+                    <span className="num text-ui-caption text-ink-3">{item.code ?? "—"}</span>
                     <LifecycleBadge value={item.lifecycle} />
                   </span>
-                  <span className="mt-1 block text-[14px] leading-snug text-ink">{item.title}</span>
-                  <span className="mt-1.5 block text-[12px] text-ink-4">
+                  <span className="mt-1 block text-ui-body-sm leading-snug text-ink">{item.title}</span>
+                  <span className="mt-1.5 block text-ui-caption text-ink-4">
                     {item.region ?? "—"}
                     {item.effectiveOn ? ` · 实施 ${item.effectiveOn}` : ""}
                     {item.publishedOn ? ` · 发布 ${item.publishedOn}` : ""}
@@ -403,7 +403,7 @@ export default function SourceTablePage() {
 
       {data.total > 0 && (
         <div className="shrink-0">
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-4">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-ui-caption-lg text-ink-4">
             <div className="flex items-center gap-2">
               <span className="num">共 {data.total} 条</span>
               <span className="flex items-center gap-1">

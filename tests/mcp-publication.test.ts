@@ -44,7 +44,7 @@ const answer = (result: Record<string, any>) => String(result.content.map((part:
 async function article(url: string, marker: string, { publish = true } = {}): Promise<string> {
   const { articleId } = await upsertMaterial({
     sourceId: SOURCE, url, title: `Title ${marker}`, bodyText: `BODY-${marker}`, bodyHtml: `<p>BODY-${marker}</p>`,
-    bodyStatus: "ok", via: "fetch", publishedAt: new Date(),
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000),
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, score, selected)
             VALUES (${articleId}, 1, 'rule', 'pass', ${CATEGORY}, ${`标题-${marker}`}, ${`摘要-${marker}`}, '理由', 90, true)`;

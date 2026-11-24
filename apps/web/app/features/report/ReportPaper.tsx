@@ -533,13 +533,13 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
             {(row, cell) => (
               <div key={`${b.label}-${row.on}-${row.title}`} className={`${cell} flex flex-col gap-1 py-4`}>
                 <div className="text-ui-body-plus font-semibold leading-snug text-ink">{row.title}</div>
-                <div className="flex items-baseline gap-2 text-[13px] text-ink-4">
+                <div className="flex items-baseline gap-2 text-ui-label text-ink-4">
                   <span>{row.what}</span>
                   <span>{row.on}</span>
                   <span className="ml-auto shrink-0 font-semibold text-accent">还有 {row.days} 天</span>
                 </div>
                 {row.url && (
-                  <a className="text-[13px] text-accent underline-offset-4 hover:underline" href={row.url} rel="noopener" target="_blank">
+                  <a className="text-ui-label text-accent underline-offset-4 hover:underline" href={row.url} rel="noopener" target="_blank">
                     原文
                   </a>
                 )}
@@ -551,7 +551,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
 
       {/* A block with nothing to say this issue says so in one line, and is not printed as an empty page. */}
       {(report.silence ?? []).map((line) => (
-        <p key={line} className="border-b border-line py-4 text-[14.5px] leading-[1.9] text-ink-4">
+        <p key={line} className="border-b border-line py-4 text-ui-body-sm-plus leading-[1.9] text-ink-4">
           {line}
         </p>
       ))}

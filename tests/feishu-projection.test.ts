@@ -48,13 +48,13 @@ let n = 0;
 async function item(extra: Record<string, unknown> = {}): Promise<string> {
   n += 1;
   const { articleId } = await upsertMaterial({
-    sourceId: SOURCE, url: `https://example.org/${T}-${n}`, title: `Rule ${n} ${T}`, bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(), ...extra,
+    sourceId: SOURCE, url: `https://example.org/${T}-${n}`, title: `Rule ${n} ${T}`, bodyText: `BODY-${n}-${T}`, bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000), ...extra,
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, score, selected)
             VALUES (${articleId}, 1, 'rule', 'pass', ${CATEGORY}, ${`新规 ${n}-${T}`}, ${`SUMMARY-${n}-${T}`}, '理由', 90, true)`;
   // An explicit release is what completes a pending grouping and admits a backfill (publish.ts), so the item
   // really is selected — including the undated one below, which is a backfill by construction.
-  await publishArticle(articleId, { releasedAt: new Date() });
+  await publishArticle(articleId, { releasedAt: new Date(Date.now() - 60_000) });
   await release();
   return articleId;
 }
@@ -91,7 +91,7 @@ async function settle() {
  */
 async function release() {
   await sql`
-     UPDATE publications SET visible_after = now(), sort_at = now(), timeline_at = now()
+     UPDATE publications SET visible_after = now() - interval '1 minute', sort_at = now() - interval '1 minute', timeline_at = now() - interval '1 minute'
       WHERE source_id = ${SOURCE} AND (visible_after > now() OR sort_at > now())`;
   await sql``;
 }

@@ -48,15 +48,15 @@ export default function OemPage() {
   return (
     <div className="pb-6">
       <div className="mb-6">
-        <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">车企动态</h1>
-        <p className="mt-1 text-[14px] text-ink-4">整车厂与零部件伙伴的技术合作、产品规划与市场动向</p>
+        <h1 className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">车企动态</h1>
+        <p className="mt-1 text-ui-body-sm text-ink-4">整车厂与零部件伙伴的技术合作、产品规划与市场动向</p>
       </div>
 
       <div className={`transition-opacity duration-200 ${busy ? "opacity-50" : ""}`}>
         {data.items.length === 0 ? (
           <div className="mt-2 lg:card">
             <EmptyState title="该分类下暂无内容">
-              <Link to="/" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline">
+              <Link to="/" className="inline-flex items-center gap-1.5 text-ui-label font-medium text-accent hover:underline">
                 <IconArrowLeft size={14} />
                 返回首页查看更多内容
               </Link>

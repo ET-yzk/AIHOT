@@ -34,6 +34,14 @@ url=$( (set -a; . ./.env.local 2>/dev/null; printf '%s' "${DATABASE_URL:-}") )
 [ -n "$url" ] || { echo "DATABASE_URL not found in .env.local" >&2; exit 2; }
 url=$(printf '%s' "$url" | sed "s#/[^/]*\$#/$db#")
 
+# The PostgreSQL client is not always on PATH (a Windows checkout keeps it in WSL): point the
+# backup code at a prefix that runs pg_dump/pg_restore through scripts/fork/pg-wsl.mjs, so the real
+# dump/restore tests still run instead of failing with ENOENT.
+if ! command -v pg_dump >/dev/null 2>&1 && command -v wsl >/dev/null 2>&1 && wsl -e pg_dump --version >/dev/null 2>&1; then
+  PG_CLIENT="[\"$(cygpath -m "$(command -v node)")\",\"$(cygpath -m "$PWD/scripts/fork/pg-wsl.mjs")\"]"
+  export PG_CLIENT
+fi
+
 stamp=$(date +%Y%m%d-%H%M%S)
 log=".data/dbtest-$stamp.log"
 reds=".data/reds-$stamp.txt"

@@ -15,12 +15,12 @@ const LIFE: Record<string, string> = {
 export function LifecycleBadge({ value }: { value: string | null }) {
   if (!value) return <span className="text-ink-4">—</span>;
   const tone = LIFE[value] ?? "bg-bg-muted text-ink-3";
-  return <span className={`inline-flex h-[18px] items-center whitespace-nowrap rounded-full px-2 text-[11px] font-semibold ${tone}`}>{value}</span>;
+  return <span className={`inline-flex h-[18px] items-center whitespace-nowrap rounded-full px-2 text-ui-caption-sm font-semibold ${tone}`}>{value}</span>;
 }
 
 export function NeutralBadge({ value }: { value: string | null }) {
   if (!value) return <span className="text-ink-4">—</span>;
-  return <span className="inline-flex h-[18px] items-center whitespace-nowrap rounded-full bg-bg-muted px-2 text-[11px] font-semibold text-ink-3">{value}</span>;
+  return <span className="inline-flex h-[18px] items-center whitespace-nowrap rounded-full bg-bg-muted px-2 text-ui-caption-sm font-semibold text-ink-3">{value}</span>;
 }
 
 export function TagList({ values, extra = 0 }: { values: string[]; extra?: number }) {
@@ -28,11 +28,11 @@ export function TagList({ values, extra = 0 }: { values: string[]; extra?: numbe
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       {values.map((v) => (
-        <span key={v} className="inline-flex items-center whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-[12px] text-ink-2">
+        <span key={v} className="inline-flex items-center whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-ui-caption text-ink-2">
           {v}
         </span>
       ))}
-      {extra > 0 && <span className="num whitespace-nowrap text-[11.5px] text-ink-4">+{extra}</span>}
+      {extra > 0 && <span className="num whitespace-nowrap text-ui-caption-md text-ink-4">+{extra}</span>}
     </span>
   );
 }
@@ -69,7 +69,7 @@ export function SyncBand({ sync, updatedAt }: { sync: SourceTableSync; updatedAt
   const shown = sync.status === "failed" ? fmtInstant(sync.lastOkAt) : fmtInstant(stamp);
   const dot = ok ? "bg-ok" : sync.status === "failed" ? "bg-hot" : "bg-ink-4";
   return (
-    <div className={`mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line pt-3 text-[12px] ${sync.status === "failed" ? "text-hot" : "text-ink-4"}`}>
+    <div className={`mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line pt-3 text-ui-caption ${sync.status === "failed" ? "text-hot" : "text-ink-4"}`}>
       <span className="flex min-w-0 items-center gap-2">
         <span className="group relative inline-flex items-center">
           <span className="relative flex h-[7px] w-[7px] shrink-0">
@@ -78,7 +78,7 @@ export function SyncBand({ sync, updatedAt }: { sync: SourceTableSync; updatedAt
           </span>
           <span
             tabIndex={0}
-            className="absolute bottom-4 left-0 z-20 hidden w-[228px] rounded-tile border border-line bg-surface p-2.5 text-left text-[11.5px] text-ink-2 shadow-lg group-focus-within:block group-hover:block"
+            className="absolute bottom-4 left-0 z-20 hidden w-[228px] rounded-tile border border-line bg-surface p-2.5 text-left text-ui-caption-md text-ink-2 shadow-lg group-focus-within:block group-hover:block"
           >
             <span className="mb-1 block font-semibold text-ink">最近 5 次同步</span>
             {sync.runs.length === 0 && <span className="block text-ink-4">还没有记录</span>}
@@ -117,8 +117,8 @@ export function SyncBand({ sync, updatedAt }: { sync: SourceTableSync; updatedAt
 export function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[92px_1fr] gap-3 border-b border-line-soft py-2 last:border-0 sm:grid-cols-[128px_1fr]">
-      <dt className="text-[12.5px] text-ink-4">{label}</dt>
-      <dd className="min-w-0 text-[13.5px] text-ink-2">{children}</dd>
+      <dt className="text-ui-caption-lg text-ink-4">{label}</dt>
+      <dd className="min-w-0 text-ui-label-lg text-ink-2">{children}</dd>
     </div>
   );
 }

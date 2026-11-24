@@ -50,7 +50,7 @@ export default function Gold({ loaderData }: Route.ComponentProps) {
         <>
           <a
             href="/api/admin/gold/sheet"
-            className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-control bg-surface px-3.5 text-[13.5px] font-medium text-ink ring-1 ring-line-strong transition-[opacity,background-color] hover:bg-bg-sunk"
+            className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-control bg-surface px-3.5 text-ui-label-lg font-medium text-ink ring-1 ring-line-strong transition-[opacity,background-color] hover:bg-bg-sunk"
           >
             导出金标表（{report.labelled} 条）
           </a>
@@ -129,7 +129,7 @@ function Rubric({ board }: { board: AdminGoldBoard }) {
           {DECISIONS.map((d) => (
             <li key={d.value}>
               <b>{d.label}</b>
-              <span className="font-mono text-[12px] text-ink-4"> {d.value} </span>
+              <span className="font-mono text-ui-caption text-ink-4"> {d.value} </span>
               ——{d.why}
             </li>
           ))}

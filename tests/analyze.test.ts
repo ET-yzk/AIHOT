@@ -231,8 +231,8 @@ test("a short post in Chinese is its own copy; a content-filter refusal is trans
   // The tag rides as a hashtag, which the language check strips. 推文 is the marker the stub answers for.
   const text = `推文：本周的巡检记录已经归档，值班表也更新好了。#t${T}`;
   const { articleId } = await upsertMaterial({
-    sourceId: X_SOURCE, url: `https://x.com/test/status/1${Date.now()}`, title: text, via: "fetch", publishedAt: new Date(),
-    xPost: { tweetId: `1${Date.now()}`, authorName: "测试", handle: "test", text },
+    sourceId: X_SOURCE, url: `https://x.com/test/status/1${String(9_000_000 + Math.floor(performance.now()))}`, title: text, via: "fetch", publishedAt: new Date(Date.now() - 60_000),
+    xPost: { tweetId: `1${String(9_000_000 + Math.floor(performance.now()))}`, authorName: "测试", handle: "test", text },
   });
   const post = await analyzeArticle(articleId);
   assert.deepEqual([post!.output!.titleZh, post!.output!.summaryZh], [text, text]);

@@ -687,10 +687,10 @@ export async function v1Periods(kind: PeriodKind, limit: number) {
 
 /**
  * A weekly or monthly as a content feed (CT-5): what an out-of-tree renderer needs is content, not a
- * rendered card — the edited sections with their introductions, the editor's reading order across them,
- * and the highlighted entries. A section the editor left empty is still edited content, so it is kept.
- * A citation that is no longer public is dropped here exactly as it is on the page, in the feed and in the
- * index, so a withdrawn story cannot keep standing as this issue's lead (`gone` drives `lead` below).
+ * rendered card — the edited sections with their introductions and each cited story's own fields. A theme
+ * the editor left without a citation carries nothing to render, so it is dropped here as it is on the
+ * page. A citation that is no longer public is dropped here exactly as it is on the page, in the feed and
+ * in the index, so a withdrawn story cannot keep standing as this issue's lead (`gone` drives `lead`).
  */
 export async function v1Period(kind: PeriodKind, key: string | "latest") {
   const [r] = key === "latest"

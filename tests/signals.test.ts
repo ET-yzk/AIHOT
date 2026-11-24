@@ -16,6 +16,9 @@ import { stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle } from "@aihot/backend/publication/publish";
 
 const T = tag();
+/** X ids are numeric: a prefix plus a per-file counter keeps each fixture's posts distinct. */
+let xseq = 0;
+const xid = (prefix: string) => `${prefix}${9_000_000 + ++xseq}`;
 const EDITORIAL = `test-sig-ed-${T}`;
 const SIGNAL = `test-sig-hs-${T}`;
 const TOPIC = `WL${T}`;
@@ -97,7 +100,7 @@ after(async () => {
 });
 
 test("a discussion post that came before any report is grouped again when a report founds its fact", async () => {
-  const { articleId: postId } = await upsertMaterial({ sourceId: SIGNAL, url: `https://example.com/sig-${T}-post`, title: `Bosch to acquire ${TOPIC}`, via: "fetch", publishedAt: new Date() });
+  const { articleId: postId } = await upsertMaterial({ sourceId: SIGNAL, url: `https://example.com/sig-${T}-post`, title: `Bosch to acquire ${TOPIC}`, via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   await queueProcessing(postId);
   const queued = await job(postId);
   assert.deepEqual([queued?.name, queued?.priority, queued?.data.signalOnly], ["events.group", -1, true], "straight to grouping, behind reports");
@@ -189,7 +192,7 @@ test("a late re-evaluation that finds nothing keeps a post's heat in a story rec
   markers.forEach((m, i) => VECTORS.set(m, direction(90 + i, [1])));
   const reportId = await report("late-first", { title: `Launch ${markers[0]}` });
   const { storyId } = await groupArticle(reportId);
-  const material = (marker: string) => ({ sourceId: SIGNAL, url: `https://example.com/sig-${T}-late`, title: `Discussion ${marker}`, bodyText: `Discussion ${marker}`, bodyStatus: "ok" as const, via: "fetch" as const, publishedAt: new Date() });
+  const material = (marker: string) => ({ sourceId: SIGNAL, url: `https://example.com/sig-${T}-late`, title: `Discussion ${marker}`, bodyText: `Discussion ${marker}`, bodyStatus: "ok" as const, via: "fetch" as const, publishedAt: new Date(Date.now() - 60_000) });
   const { articleId } = await upsertMaterial(material(markers[0]!));
   await settleNonEditorial(articleId);
   assert.equal((await groupArticle(articleId, { signalOnly: true })).storyId, storyId);
@@ -221,10 +224,10 @@ test("history waits behind live work and founds no event; a new source's post fr
 test("a discussion post that quotes a post not yet collected joins its story when the original arrives", async () => {
   // Dan Shipper's "AITO M9 IS OUT!" quoted Huawei's post a minute before it was collected; the
   // original then joined the fact a report had already founded (same-fact: no new fact, no rematch).
-  const tweetId = `9${Date.now()}`;
+  const tweetId = xid("9");
   const { articleId: postId } = await upsertMaterial({
-    sourceId: SIGNAL, url: `https://x.com/danshipper/status/1${Date.now()}`, title: `AITO IS OUT! ${ALONE}`, via: "fetch", publishedAt: new Date(),
-    xPost: { tweetId: `1${Date.now()}`, authorName: "Dan", handle: "danshipper", text: "AITO IS OUT!", quoted: { authorName: "华为", handle: "HuaweiAuto", text: "Introducing", url: `https://x.com/HuaweiAuto/status/${tweetId}` } },
+    sourceId: SIGNAL, url: `https://x.com/danshipper/status/${xid("1")}`, title: `AITO IS OUT! ${ALONE}`, via: "fetch", publishedAt: new Date(Date.now() - 60_000),
+    xPost: { tweetId: xid("1"), authorName: "Dan", handle: "danshipper", text: "AITO IS OUT!", quoted: { authorName: "华为", handle: "HuaweiAuto", text: "Introducing", url: `https://x.com/HuaweiAuto/status/${tweetId}` } },
   });
   assert.deepEqual(await settleNonEditorial(postId), { group: true });
   assert.equal((await groupArticle(postId, { signalOnly: true })).verdict, "signal-unmatched");
@@ -232,7 +235,7 @@ test("a discussion post that quotes a post not yet collected joins its story whe
   const first = await groupArticle(await report("quoted-first", { title: `华为 发布 ${TOPIC} 问界` }));
   const { articleId: originalId } = await upsertMaterial({
     sourceId: EDITORIAL, url: `https://x.com/HuaweiAuto/status/${tweetId}`, title: `Introducing ${TOPIC} AITO`, bodyText: "Introducing.", bodyStatus: "ok",
-    via: "fetch", publishedAt: new Date(), xPost: { tweetId, authorName: "华为", handle: "HuaweiAuto", text: `Introducing ${TOPIC} AITO` },
+    via: "fetch", publishedAt: new Date(Date.now() - 60_000), xPost: { tweetId, authorName: "华为", handle: "HuaweiAuto", text: `Introducing ${TOPIC} AITO` },
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, output)
             VALUES (${originalId}, 1, 'rule', 'pass', 'regulation', ${`华为 发布 ${TOPIC} 问界`}, '摘要', 80, false, ${sql.json({ fact: { title: "问界" } })})`;
