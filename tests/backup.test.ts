@@ -299,8 +299,13 @@ process.exit(2);
 
 // A release must let the real dump/archive finish and record its uploaded pair before the worker exits.
 // Killing every process with SIGTERM used to interrupt pg_dump (and make tar need a second attempt).
+// The drain needs a handler: the supervisor sends SIGTERM and the worker finishes its child before exiting.
+// Windows has no such signal (process.kill ends the process), so there is nothing to drain there.
+const signalsOnly = process.platform === "win32"
+  ? "POSIX signals only: Windows ends the worker instead of running its SIGTERM handler"
+  : false;
 for (const phase of ["pg_dump", "tar"] as const) {
-  test(`worker stop drains a real ${phase} without terminating or restarting it`, { timeout: 30_000 }, async () => {
+  test(`worker stop drains a real ${phase} without terminating or restarting it`, { timeout: 30_000, skip: signalsOnly }, async () => {
     const locked = await sql.reserve();
     await sql`CREATE TABLE IF NOT EXISTS backup_shutdown_probe (id integer)`;
     await locked`BEGIN`;
@@ -367,8 +372,14 @@ for (const phase of ["pg_dump", "tar"] as const) {
     } finally {
       await locked`ROLLBACK`;
       locked.release();
-      if (held) process.kill(held, "SIGCONT");
-      if (child.exitCode === null && child.signalCode === null) { process.kill(-child.pid!, "SIGKILL"); await exited; }
+      if (held) { try { process.kill(held, "SIGCONT"); } catch { /* already gone */ } held = undefined; }
+      if (child.exitCode === null && child.signalCode === null) {
+        // A group signal is POSIX only. Whatever happens, let go of the channel: a lingering worker would
+        // otherwise keep this test process alive for good (the runner then never prints its summary).
+        try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+        try { child.disconnect(); } catch { /* already disconnected */ }
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
+      }
     }
   });
 }

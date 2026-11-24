@@ -1,0 +1,100 @@
+# 上游同步操作手册（本站）
+
+记录 2026-11-24 第八次同步（`005bd78`）实际踩到的时间与坑，把每次都要现场想的部分固定下来。
+目标不是少验证，是少跑弯路：同一批改动只跑一次全量，红的清单自动和基线比。
+
+## 0. 环境前提
+
+- 测试库地址只在**子 shell** 里从 `.env.local` 取。直接 `. ./.env.local` 会把
+  `MODEL_CALLS_ENABLED=false` 和采集开关一起带进 shell，整包会红 200 多条（假红）。
+  `scripts/fork/dbtest.sh` 已经封装这一步。
+- 本机 12 核，上游默认 `--test-concurrency=6`；全量约 7–10 分钟。想再快可以 `--concurrency 10`
+  试，但每个并发文件各自复制一份数据库，先看 Postgres 的 `max_connections`。
+- web 测试跑的是 `apps/web/build` 产物，不是源码。改了 `apps/web/app` 必须先
+  `npm run build -w @aihot/web`；`apps/web/tests/web-server.ts` 现在会在产物比源码旧时直接报错。
+
+## 1. 拉取与标记
+
+```bash
+git -c http.sslBackend=openssl fetch upstream --prune
+git checkout main && git merge --ff-only upstream/main
+git tag pre-sync-<date>-dev      # 打在当前 dev 上，回滚和做基线都用它
+```
+
+## 2. 先拿基线（最重要的一步）
+
+在 `pre-sync-<date>-dev` 上跑一次全量，把红名单存成基线：
+
+```bash
+git worktree add ../AIHOT-base pre-sync-<date>-dev
+cd ../AIHOT-base && bash scripts/fork/dbtest.sh --db aihot_base_<date>_test
+cp 最新 .data/reds-*.txt .data/reds-baseline.txt
+```
+
+没有基线就分不清"合并引入的红"和"本来就红 / 环境红"。这次 56 条新红里，一半是本站测试
+跟不上上游新语义，一半是表结构变更，只有对着基线才看得出来。
+
+## 3. 合并与冲突
+
+- 在独立 worktree 里合并，主工作区保持能跑。
+- 清单：`git diff --name-only --diff-filter=U`；三路对照：
+  `git merge-file -p 上游版 基线版 本站版 > .data/testmerge/x.merged.ts`。
+- **先把决定写成表再动手**（`D1..Dn`：取谁、为什么、影响哪些文件），贴进 `FORK-CHANGES.md`：
+
+  | 编号 | 冲突 | 取谁 | 理由 |
+  |---|---|---|---|
+  | D1 | `industry/taxonomy.ts` | 本站整包 + 空 `TAG_DISPLAY` | 上游 11 条 AI 标签映射对本行业无意义 |
+
+- 代码冲突：取上游结构 + 本站语义（如 `links.aihot` → `links.portal`）。
+- **测试冲突一次性决定整包取谁的**，不要"先取上游 → 跑 → 再恢复本站"。这次 13 个被上游重写的
+  测试文件整包恢复本站夹具版本，再单独补表结构差异，比逐块合并快得多。
+- 解完先 `npm run -s typecheck`，再看测试。
+
+## 4. 验证阶梯（每级绿了再进下一级）
+
+1. `npm run -s typecheck`
+2. `npm run -s test:standalone`（不需要数据库，快）
+3. `npm run -s build -w @aihot/web` → `npm run -s test:web`（Playwright）→ 页面/元数据/文本测试
+4. 全量 + 和基线比：
+   `bash scripts/fork/dbtest.sh --baseline .data/reds-baseline.txt`
+5. 只修 diff 出来的新红，再跑一次全量确认。
+
+## 5. 收尾
+
+- `FORK-CHANGES.md` 记三件事：决策表、代码面的差异与理由、验证数字（通过/失败 + 基线对比）。
+- 推送前确认 `origin/dev` 没有别人的新提交；PR 分支（如 #482）需要 rebase 到新 `dev`。
+
+## 陷阱清单
+
+| 症状 | 原因 | 处理 |
+|---|---|---|
+| 整包测试跑完不退出 | 某个测试留了 handle | 用 `--test-force-exit`（脚本已带）；要追查就去掉它跑一次，看最后完成的是哪个文件 |
+| 200+ 条 `Model calls are disabled` | 直接 source 了 `.env.local` | 只在子 shell 里取 `DATABASE_URL` |
+| 页面测试一片红 | `apps/web/build` 是旧产物 | 先 build；harness 现在会直接提示 |
+| `column "x" does not exist` | 上游删了列 | `grep DROP COLUMN database/migrations/*.sql`，改夹具 |
+| 报告/摘要/出口类红 | 上游改了行为 | 看上游同名测试的新断言，按行为改本站断言，别把旧输出钉成永远 |
+
+## 效率规则（减轮次，不减验证）
+
+- 一个程序里批量跑 3–5 条只读诊断（grep/awk/sed），别一条一条来。
+- 修一批 → 跑一次子集 → 再修；全量只在最后跑。
+- 红名单用 `--baseline` 自动 diff，不手工比对。
+- 不为"看一眼"重建产物或重启服务。
+
+## 6. 数据库与产物（2026-11-24 实测）
+
+- **模板库用固定名字**（`aihot_test`）。每换一个名字，setup 都会把一百多个迁移从头跑一遍；而且
+  teardown 只删"当前名字"的副本，旧名字的副本会永远留在集群里。这次清掉了历史遗留的 **699 个**。
+- 跑完 `npm test` 后，teardown 要逐个 `DROP DATABASE` 一百多个副本，实测要 **1.5–4 分钟**，
+  并且偶尔某个 DROP 会卡几分钟（Windows 上删数据库目录慢）。所以：
+  - 迭代时用 `bash scripts/fork/dbtest.sh`（默认 `--test-force-exit`，跳过 teardown，整包约 **100 秒**）；
+  - 副本攒多了用 `bash scripts/fork/clean-test-dbs.sh` 清（6 并发，实测 6 个 0.2 秒）。
+- 本机**没有 `pg_dump`/`pg_restore`**：`tests/backup.test.ts` 里 12 条常红是环境
+  （`spawn pg_dump ENOENT`），不是代码问题。装上 PostgreSQL 客户端即可转绿；在那之前它们属于基线红。
+- `tests/backup.test.ts` 的两个 drain 用例只在 POSIX 上跑（Windows 的 `process.kill` 是强制结束，
+  worker 的 SIGTERM handler 不会执行，没有"drain"可测）。它们的 `finally` 已改成 Windows 安全的
+  兜底并断开 IPC —— 以前失败路径会留下 detached 子进程，整个 runner 永远不退出（单独跑该文件 150 秒超时，
+  修后 3 秒退出）。
+- web 测试跑构建产物；`apps/web/tests/web-server.ts` 现在会在产物比源码旧时直接报错，而不是用旧页面
+  答出一片假红。
+

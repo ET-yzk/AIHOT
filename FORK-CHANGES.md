@@ -849,3 +849,25 @@ RegPilot 的渲染器要的是内容（导语、编辑分好的区块、按阅�
   - **2 条是上游新加的全站风格门**：`web font sizes use the design scale`（本站 `modules/` 与 `site/` 仍有约 209 处 `text-[Npx]`）、`test fixtures ... wall clock`（约 109 处测试夹具用 `new Date()`）。本站从未按这两条规则写过，**需要决定**：全量换成设计 token，还是让这两道门只扫上游共享代码（记为分叉）。
   - **16 条是上游行为变更**：报告 `issue_number`/摘要可见性（`a withdrawn story ...`、`the weekly feed ...`、`latest, the index ...`）、摘要输入哈希（`digest input excludes mentions ...`、`an in-flight digest ...`）、Google noindex 与 news sitemap（`an article whose event ...`、`the news section ...`）、v1 出口（`v1 story matches ...`）、分类修订（`category corrections ...`）、admin gold 的编号与导出（`the gold routes ...` 等 4 条）。**这些是本站测试要跟着上游新语义改，不是合并冲突**。
 - **同步前红、现在转绿的 7 条**：5 条 SIGTERM 用例（跑法稳定后不再红）+ `corners use the radius scale`。
+
+## 2026-11-24 · 同步流程与测试基础设施（fork 工具）
+
+这次同步暴露的耗时不在于"跑测试"，而在于反复的重跑与误判。以下是固化下来的工具与修复，都在
+`scripts/fork/`、`docs/fork/` 或测试辅助文件里：
+
+- **`scripts/fork/dbtest.sh`**：一次命令完成"只在子 shell 取 `DATABASE_URL` → 固定库名 → 跑 → 抽红名单
+  → 和基线 diff"。默认 `--test-force-exit`，整包约 100 秒；`--baseline` 直接输出"新增红 / 转绿"。
+- **`scripts/fork/clean-test-dbs.sh`**（+ `clean-test-dbs.mjs`）：并发清掉 `*_f<pid>_test` 副本。force-exit
+  会跳过 teardown，副本需要它来收；这次也一次性清掉了历史遗留的 699 个。
+- **`docs/fork/sync-playbook.md`**：同步步骤、决策表模板、验证阶梯、陷阱清单、数据库与产物规则。
+- **`apps/web/tests/web-server.ts`**：启动前比较 `build/server/index.js` 与 `apps/web/app` 的 mtime，产物旧了
+  直接报错并给出 `npm run build -w @aihot/web`。这次 6 条页面假红就是旧产物造成的。
+- **`tests/backup.test.ts`**：两个 drain 用例在 Windows 上跳过（POSIX 信号语义）；`finally` 的
+  `process.kill(-pid, "SIGKILL")` 改成 Windows 安全的兜底并 `child.disconnect()`。修复前失败路径留下
+  detached 子进程，整个 runner 不退出；单独跑该文件 150 秒超时，修后 3 秒退出、13 红（pg_dump 缺失）2 跳过。
+- **模板库固定为 `aihot_test`**：换名字会重复迁移并留下旧副本；这是这次"整包跑很久"的原因之一。
+
+验证（2026-11-24）：`npm run typecheck` exit 0；`test:standalone` 289/290（1 条 openssl 环境红）；
+`test:web`（Playwright）**83/83**；整包 **1202/1239**，32 红 = 19 条新增（18 条上游语义/风格 + 1 条上游新增
+的 pg_dump 用例）+ 13 条既有环境红（12 条 pg_dump + 1 条 openssl），基线里 9 条转绿。
+

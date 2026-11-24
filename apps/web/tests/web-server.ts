@@ -1,6 +1,8 @@
 // Runs the production web server (apps/web/server.ts, after `npm run build -w @aihot/web`) in front of
 // a synthetic api, for tests that read pages over HTTP or in a browser; and that api with its reports.
 import { spawn } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createInterface } from "node:readline";
@@ -61,8 +63,46 @@ export interface WebServer {
   stop: () => Promise<void>;
 }
 
+let buildChecked = false;
+
+/**
+ * The tests drive the built server (apps/web/server.ts reads build/server/index.js), not the sources.
+ * A build older than app/ answers with last week's pages, and every failing page test reads like a
+ * regression in the change under test; say so once, with the command that repairs it.
+ */
+function assertBuildIsFresh(): void {
+  if (buildChecked) return;
+  buildChecked = true;
+  const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const entry = path.join(root, "build/server/index.js");
+  let built: number;
+  try {
+    built = statSync(entry).mtimeMs;
+  } catch {
+    throw new Error(`${entry} is missing: run \`npm run build -w @aihot/web\` before the web tests`);
+  }
+  let newest = 0;
+  let newestFile = "";
+  const walk = (dir: string) => {
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, item.name);
+      if (item.isDirectory()) walk(file);
+      else {
+        const mtime = statSync(file).mtimeMs;
+        if (mtime > newest) { newest = mtime; newestFile = file; }
+      }
+    }
+  };
+  walk(path.join(root, "app"));
+  if (newest > built) {
+    const changed = path.relative(root, newestFile).split(path.sep).join("/");
+    throw new Error(`${changed} is newer than the build: run \`npm run build -w @aihot/web\` before the web tests`);
+  }
+}
+
 /** Starts `api` and a web server that reads it. `env` adds to or overrides the web server's environment. */
 export async function startWebServer(api: Server, env: NodeJS.ProcessEnv = {}): Promise<WebServer> {
+  assertBuildIsFresh();
   api.listen(0, "127.0.0.1");
   await once(api, "listening");
   let logs = "";
