@@ -532,7 +532,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
           <Rows items={b.items}>
             {(row, cell) => (
               <div key={`${b.label}-${row.on}-${row.title}`} className={`${cell} flex flex-col gap-1 py-4`}>
-                <div className="text-[15.5px] font-semibold leading-snug text-ink">{row.title}</div>
+                <div className="text-ui-body-plus font-semibold leading-snug text-ink">{row.title}</div>
                 <div className="flex items-baseline gap-2 text-[13px] text-ink-4">
                   <span>{row.what}</span>
                   <span>{row.on}</span>

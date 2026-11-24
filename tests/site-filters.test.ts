@@ -43,7 +43,6 @@ const timeline = async (query: string) => {
 const listed = (body: Record<string, any>) => (body.cards as { item: { id: string } }[]).map((c) => c.item.id);
 
 before(async () => {
-  await sql`UPDATE selected_ledger SET visible_at = now() WHERE visible_at > now()`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
             VALUES (${SOURCE}, 'Test site filters', 'rss', 'T1', 'editorial', true, true, '2100-01-01')`;
   await article("first-tagged", FIRST, [TAG]);

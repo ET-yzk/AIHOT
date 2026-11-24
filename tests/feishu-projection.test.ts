@@ -72,7 +72,6 @@ async function reset() {
   // The selected ledger also gates what the site will show: one entry still waiting in the future stops the
   // frontier there, so items published after it — including this file's own — never appear.
   await sql`DELETE FROM selected_ledger WHERE article_id NOT IN (SELECT id FROM articles)`;
-  await sql`UPDATE selected_ledger SET visible_at = now() WHERE visible_at > now()`;
   n = 0;
 }
 
@@ -94,16 +93,13 @@ async function release() {
   await sql`
      UPDATE publications SET visible_after = now(), sort_at = now(), timeline_at = now()
       WHERE source_id = ${SOURCE} AND (visible_after > now() OR sort_at > now())`;
-  await sql`
-     UPDATE selected_ledger SET visible_at = now()
-      WHERE visible_at > now() AND article_id IN (SELECT id FROM articles WHERE source_id = ${SOURCE})`;
+  await sql``;
 }
 
 const creates = () => sent.filter((s) => s.method === "POST").map((s) => s.fields);
 const updates = () => sent.filter((s) => s.method === "PUT");
 
 before(async () => {
-  await sql`UPDATE selected_ledger SET visible_at = now() WHERE visible_at > now()`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
             VALUES (${SOURCE}, 'Test projection', 'rss', 'T1', 'editorial', true, false, '2100-01-01')`;
   config.feishuBitableEnabled = true;

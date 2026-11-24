@@ -57,9 +57,9 @@ async function quietDailies(start: string, end: string) {
   const keys: string[] = [];
   for (let date = start; date <= end; date = addDays(date, 1)) {
     keys.push(date);
-    await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, origin)
+    await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
               VALUES ('daily', ${date}, ${date}, ${date},
-                      ${sql.json({ date, leadItemId: null, highlights: [], sections: [], flashes: [], blocks: [] } as never)}, now(), 'manual')`;
+                      ${sql.json({ date, leadItemId: null, highlights: [], sections: [], flashes: [], blocks: [] } as never)}, now())`;
   }
   return keys;
 }
@@ -83,9 +83,9 @@ before(async () => {
   await composeWeekly(PREV_WEEK);
   await composeMonthly(MONTH);
   // An issue titled the way the composer wrote it before the period word came from the pack.
-  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, origin)
+  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
             VALUES ('weekly', ${LEGACY_WEEK}, '2096-01-01', '2096-01-08',
-                    ${sql.json({ title: `RegWatch · 车载行业动态 周报 · ${LEGACY_WEEK}`, themes: [] } as never)}, now(), 'manual')`;
+                    ${sql.json({ title: `RegWatch · 车载行业动态 周报 · ${LEGACY_WEEK}`, themes: [] } as never)}, now())`;
 });
 
 after(async () => {

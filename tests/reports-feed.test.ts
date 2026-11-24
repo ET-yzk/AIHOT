@@ -44,7 +44,7 @@ const entry = (itemId: string, n: number) => ({
 });
 
 async function putReport(kind: "weekly" | "monthly", key: string, order: string[], ...refs: Array<Record<string, unknown>>) {
-  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, origin)
+  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
             VALUES (${kind}, ${key}, now() - interval '7 days', now(), ${sql.json({
               headline: `本周规则与测评-${T}`,
               overview: `本期覆盖两周-${T}`,
@@ -55,12 +55,11 @@ async function putReport(kind: "weekly" | "monthly", key: string, order: string[
               storyOrder: order,
               highlights: refs.map((r) => r.itemId).filter(Boolean),
               metrics: { totalStories: order.length, selectedCount: refs.length },
-            } as never)}, now(), 'manual')
+            } as never)}, now())
             ON CONFLICT (kind, key) DO UPDATE SET content = EXCLUDED.content`;
 }
 
 before(async () => {
-  await sql`UPDATE selected_ledger SET visible_at = now() WHERE visible_at > now()`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
             VALUES (${SOURCE}, 'Test reports feed', 'rss', 'T1', 'editorial', true, false, '2100-01-01')`;
 });

@@ -68,7 +68,6 @@ let unpublished = "";
 
 before(async () => {
   // An interrupted earlier run may have left entries behind the release gate, holding the watermark.
-  await sql`UPDATE selected_ledger SET visible_at = now() WHERE visible_at > now()`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
             VALUES (${SOURCE}, 'Test MCP', 'rss', 'T1', 'editorial', true, true, '2100-01-01')`;
   published = await article(originUrl(1), `pub-${T}`);
