@@ -84,9 +84,10 @@ test("a few Han characters in a long English body do not make it Chinese", () =>
   assert.equal(looksZh("Hello 世界"), true);
 });
 
-test("displayTag maps slash tags to clean labels, hides internal filter tags, and keeps ordinary tags", () => {
-  assert.equal(displayTag("开源/仓库"), "开源");
-  assert.equal(displayTag("部署/工程"), "工程部署");
-  assert.equal(displayTag("非AI/通用工具"), null);
-  assert.equal(displayTag("OpenAI"), "OpenAI");
+// 本站的标签就是读者看到的名字：行业包里的 TAG_DISPLAY 是空的，任何标签（含斜杠写法）都原样显示。
+// 上游那套把「开源/仓库」写成「开源」、隐藏「非AI/通用工具」的映射属于它自己的行业，在这里没有对等项。
+test("displayTag keeps the pack's tags as they are", () => {
+  assert.equal(displayTag("观点/分析"), "观点/分析");
+  assert.equal(displayTag("法规动态"), "法规动态");
+  assert.equal(displayTag("智能网联"), "智能网联");
 });
