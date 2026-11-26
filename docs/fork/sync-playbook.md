@@ -89,12 +89,30 @@ cp 最新 .data/reds-*.txt .data/reds-baseline.txt
   并且偶尔某个 DROP 会卡几分钟（Windows 上删数据库目录慢）。所以：
   - 迭代时用 `bash scripts/fork/dbtest.sh`（默认 `--test-force-exit`，跳过 teardown，整包约 **100 秒**）；
   - 副本攒多了用 `bash scripts/fork/clean-test-dbs.sh` 清（6 并发，实测 6 个 0.2 秒）。
-- 本机**没有 `pg_dump`/`pg_restore`**：`tests/backup.test.ts` 里 12 条常红是环境
-  （`spawn pg_dump ENOENT`），不是代码问题。装上 PostgreSQL 客户端即可转绿；在那之前它们属于基线红。
+- **测试在 WSL 里跑**（2026-11-26 起）：`bash scripts/fork/wsl-test.sh` 同步到 `~/project/AIHOT` 再跑。
+  WSL 里有 `pg_dump`/`pg_restore`、`openssl`，能建符号链接、能执行 shebang 脚本，整包 0 红；
+  Windows 只负责写代码。首次准备见文末第 7 节。
 - `tests/backup.test.ts` 的两个 drain 用例只在 POSIX 上跑（Windows 的 `process.kill` 是强制结束，
   worker 的 SIGTERM handler 不会执行，没有"drain"可测）。它们的 `finally` 已改成 Windows 安全的
   兜底并断开 IPC —— 以前失败路径会留下 detached 子进程，整个 runner 永远不退出（单独跑该文件 150 秒超时，
   修后 3 秒退出）。
 - web 测试跑构建产物；`apps/web/tests/web-server.ts` 现在会在产物比源码旧时直接报错，而不是用旧页面
   答出一片假红。
+
+## 7. 在 WSL 里跑测试（2026-11-26）
+
+开发和编辑仍在 Windows；跑测试时把工作区同步进 WSL 再跑，避开 Windows 缺的东西（`pg_dump`、
+`symlink`、`chmod`、`openssl`、shebang 脚本）。
+
+```bash
+bash scripts/fork/wsl-test.sh                    # build + typecheck + 整包
+bash scripts/fork/wsl-test.sh tests/hot.test.ts  # 单个文件
+bash scripts/fork/wsl-test.sh --standalone       # 不连数据库的那批
+bash scripts/fork/wsl-test.sh --web              # 构建 + Playwright
+```
+
+- 镜像在 `~/project/AIHOT`（ext4）；`wsl-sync.sh` 负责 `rsync`（排除 `node_modules`、`.git`、`.data`、
+  `apps/web/build`），并把镜像的 git 索引挪到当前 HEAD（有几条测试读 `git ls-files`）。
+- 首次准备：WSL 里装 Node 24 到 `~/.local/opt/node`（官方 tar.xz，不需要 sudo），在镜像里 `npm ci`。
+- Web 测试的系统库只装一次：`cd ~/project/AIHOT && export PATH=$HOME/.local/opt/node/bin:$PATH && sudo npx playwright install-deps`。
 

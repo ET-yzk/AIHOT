@@ -173,17 +173,6 @@ export async function upload(
   }
 }
 
-/**
- * The PostgreSQL client is not always on PATH (this checkout keeps it in WSL). PG_CLIENT names a
- * command prefix as a JSON array — e.g. ["node","scripts/fork/pg-wsl.mjs"] — that runs the tool.
- */
-function client(name: "pg_dump" | "pg_restore"): [string, ...string[]] {
-  const configured = process.env.PG_CLIENT;
-  if (!configured) return [name];
-  const [command, ...prefix] = JSON.parse(configured) as string[];
-  return [command ?? name, ...prefix, name];
-}
-
 export async function runBackup(now = new Date()) {
   const s = store();
   const dir = path.join(config.dataDir, "backups");
@@ -210,11 +199,9 @@ export async function runBackup(now = new Date()) {
   }).join("&");
   // Raw analytics events keep their table but not their rows: the privacy notice keeps them 30 days, a backup
   // lives up to 100, and their daily aggregates and visitor states are tables of their own.
-  const [dumpCommand, ...dumpPrefix] = client("pg_dump");
-  await run(dumpCommand, [...dumpPrefix, "--format=custom", "--compress=6", "--no-owner", "--exclude-table-data=analytics_events", "--file", dump, connection.href], { env, maxBuffer: 16 * 1024 * 1024 });
+  await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--exclude-table-data=analytics_events", "--file", dump, connection.href], { env, maxBuffer: 16 * 1024 * 1024 });
   // Verify before shipping: the archive must list cleanly.
-  const [restoreCommand, ...restorePrefix] = client("pg_restore");
-  await run(restoreCommand, [...restorePrefix, "--list", dump], { maxBuffer: 64 * 1024 * 1024 });
+  await run("pg_restore", ["--list", dump], { maxBuffer: 64 * 1024 * 1024 });
   const files = path.join(dir, `${name}-files-${stamp}.tar.gz`);
   // No archive when there are no attachments. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.

@@ -20,13 +20,6 @@ import { runBackup } from "@aihot/backend/operations/backup";
 import { submitFeedback } from "@aihot/backend/operations/feedback";
 
 const run = promisify(execFile);
-/** The restore step shells out as production does; PG_CLIENT runs the client from outside PATH (WSL). */
-function client(name: string): [string, ...string[]] {
-  const configured = process.env.PG_CLIENT;
-  if (!configured) return [name];
-  const [command, ...prefix] = JSON.parse(configured) as string[];
-  return [command ?? name, ...prefix, name];
-}
 const T = tag();
 const originalDataDir = config.dataDir;
 const originalFetch = globalThis.fetch;
@@ -105,8 +98,7 @@ test("a real paired restore opens a feedback screenshot when forwarding is disab
   databases.add(name);
   const restoredUrl = new URL(config.databaseUrl);
   restoredUrl.pathname = `/${name}`;
-  const [restore, ...restorePrefix] = client("pg_restore");
-  await run(restore, [...restorePrefix, "--exit-on-error", "--no-owner", "--dbname", restoredUrl.href, dumpPath], { maxBuffer: 16 * 1024 * 1024 });
+  await run("pg_restore", ["--exit-on-error", "--no-owner", "--dbname", restoredUrl.href, dumpPath], { maxBuffer: 16 * 1024 * 1024 });
   // A new process sees only the restored database and folder, never the original screenshot.
   await run(process.execPath, ["--input-type=module", "--eval", `
     import assert from "node:assert/strict";
@@ -142,8 +134,7 @@ test("raw analytics events stay out of the dump, every other table's rows go in"
   assert.ok(dump, "backup must supply the real database dump");
   const dumpPath = path.join(config.dataDir, "listed.dump");
   await writeFile(dumpPath, dump);
-  const [list, ...listPrefix] = client("pg_restore");
-  const { stdout } = await run(list, [...listPrefix, "--list", dumpPath], { maxBuffer: 64 * 1024 * 1024 });
+  const { stdout } = await run("pg_restore", ["--list", dumpPath], { maxBuffer: 64 * 1024 * 1024 });
   // Both analytics tables come from this edition's own migrations; an edition without them has neither to check.
   const [{ events, visitors }] = await sql<{ events: string | null; visitors: string | null }[]>`
     SELECT to_regclass('public.analytics_events')::text AS events, to_regclass('public.visitor_states')::text AS visitors`;
