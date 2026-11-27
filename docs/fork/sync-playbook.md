@@ -86,7 +86,7 @@ cp 最新 .data/reds-*.txt .data/reds-baseline.txt
 - **模板库用固定名字**（`aihot_test`）。每换一个名字，setup 都会把一百多个迁移从头跑一遍；而且
   teardown 只删"当前名字"的副本，旧名字的副本会永远留在集群里。这次清掉了历史遗留的 **699 个**。
 - 跑完 `npm test` 后，teardown 要逐个 `DROP DATABASE` 一百多个副本，实测要 **1.5–4 分钟**，
-  并且偶尔某个 DROP 会卡几分钟（Windows 上删数据库目录慢）。所以：
+  每个 DROP 约 1–2 秒（125 个副本实测 180 秒）。所以：
   - 迭代时用 `bash scripts/fork/dbtest.sh`（默认 `--test-force-exit`，跳过 teardown，整包约 **100 秒**）；
   - 副本攒多了用 `bash scripts/fork/clean-test-dbs.sh` 清（6 并发，实测 6 个 0.2 秒）。
 - **测试在 WSL 里跑**（2026-11-26 起）：`bash scripts/fork/wsl-test.sh` 同步到 `~/project/AIHOT` 再跑。
