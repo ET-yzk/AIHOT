@@ -43,6 +43,9 @@ printf 'start %s\nurl %s\nconcurrency %s\nfiles %s\n' "$(date +%H:%M:%S)" "$url"
 DATABASE_URL="$url" node --test-global-setup=tests/databases.ts --import ./tests/databases.ts \
   --test --test-concurrency="$concurrency" --test-timeout=120000 --test-force-exit "${files[@]}" >> "$log" 2>&1
 status=$?
+# --test-force-exit skips the runner's teardown: drop the copies from a fresh process so the next
+# run starts clean, and count that time in the run's elapsed.
+DATABASE_URL="$url" node --input-type=module -e 'import("./tests/databases.ts").then((m) => m.globalTeardown())' >> "$log" 2>&1
 elapsed=$(( $(date +%s) - start ))
 
 grep '^✖ ' "$log" | sed 's/ ([0-9.]*m\?s)$//; s/^✖ //' | grep -v '^failing tests:$' | sort -u > "$reds"

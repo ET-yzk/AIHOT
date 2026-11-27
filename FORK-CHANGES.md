@@ -55,7 +55,7 @@
 开发在 Windows，跑测试时同步进 WSL：`bash scripts/fork/wsl-test.sh`（同步 → build → typecheck → 整包），
 `--standalone`、`--web`、单个文件同理；镜像在 `~/project/AIHOT`，细节见 `docs/fork/sync-playbook.md` §7。
 
-2026-11-27 的基线：`typecheck` 0；整包 **1242/1244，0 红**；`test:standalone` 295/295；
+2026-11-27 的基线：`typecheck` 0；整包 **1242/1244，0 红**（209 秒，跑完自动清副本）；`test:standalone` 295/295；
 `test:web` 83/83；`tests/backup.test.ts` 15/15。以前记在 Windows 上的必红项（SIGTERM 收不到、
 没有 `pg_dump`、不能建符号链接、没有 `openssl`）都是环境问题，换到 Linux 后不再出现，不再维护 Windows 基线。
 

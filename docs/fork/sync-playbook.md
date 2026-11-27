@@ -114,5 +114,12 @@ bash scripts/fork/wsl-test.sh --web              # 构建 + Playwright
 - 镜像在 `~/project/AIHOT`（ext4）；`wsl-sync.sh` 负责 `rsync`（排除 `node_modules`、`.git`、`.data`、
   `apps/web/build`），并把镜像的 git 索引挪到当前 HEAD（有几条测试读 `git ls-files`）。
 - 首次准备：WSL 里装 Node 24 到 `~/.local/opt/node`（官方 tar.xz，不需要 sudo），在镜像里 `npm ci`。
+- 测试库的复用：模板 `aihot_test` 跨 run 一直存在，每次 run 只跑增量迁移；每个测试文件从模板复制一份
+  `<模板>_f<pid>_test`，跑完丢弃——文件要并行且互不串数据，副本不能跨 run 复用（上一轮的写入会污染下一轮）。
+  副本本身便宜（10 MB，`CREATE DATABASE ... TEMPLATE` 约 0.28 秒/个）；贵的是 DROP 的 fsync，
+  `tests/databases.ts` 里用 `SET synchronous_commit = off` 把单个 DROP 从约 1.3 秒降到约 0.05 秒。
+  第一次 DROP 仍要等内核把刚写入的副本刷盘（30 个副本实测约 40 秒），这份 I/O 省不掉。
+  `dbtest.sh` 在 `--test-force-exit` 之后用 `globalTeardown` 清掉本轮副本，集群不会越攒越多；
+  被 Ctrl-C 打断时，下一次 run 的 setup 会清。
 - Web 测试的系统库只装一次：`cd ~/project/AIHOT && export PATH=$HOME/.local/opt/node/bin:$PATH && sudo npx playwright install-deps`。
 

@@ -35,12 +35,20 @@ async function onServer(fn: (db: postgres.Sql) => Promise<unknown>) {
   }
 }
 
-const dropCopies = () =>
-  onServer(async (db) => {
+const dropCopies = async () => {
+  const db = postgres(urlOf("postgres"), { max: 1, onnotice: () => {} });
+  try {
+    // Each DROP DATABASE fsyncs its commit, which costs over a second on a slow disk (WSL); a killed
+    // run can leave a hundred copies behind. These copies are throwaway — a crash only leaves them
+    // for the next setup — so the flush is not worth the wait.
+    await db`SET synchronous_commit = off`;
     for (const { datname } of await db<{ datname: string }[]>`SELECT datname FROM pg_database WHERE datname ~ ${copyPattern}`) {
       await db`DROP DATABASE IF EXISTS ${db(datname)} WITH (FORCE)`;
     }
-  });
+  } finally {
+    await db.end();
+  }
+};
 
 // Homebrew databases on a Mac only. CI starts its own server on a separate port.
 async function openLocalPostgres() {
