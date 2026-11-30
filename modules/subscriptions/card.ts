@@ -1,8 +1,8 @@
 // The Feishu cards readers receive: one issue, or a test message. Report text is frozen in the issue and
 // escaped here (its model-written words go into card markdown); links use the same absolute addresses as
 // every other exit.
-import type { ReportKind } from "@aihot/contracts/site";
-import { REPORT_NAMES } from "@aihot/contracts/site";
+import type { ReportKind } from "@aihot/contracts/reports";
+import { REPORT_NAMES } from "@aihot/contracts/reports";
 import { itemUrl } from "@aihot/backend/publication/links";
 
 /** One entry a report carries, as the card needs it. */

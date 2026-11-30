@@ -6,11 +6,13 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql, type Tx } from "@aihot/backend/db";
-import { shutdownSignal, stopBoss } from "@aihot/backend/jobs/queue";
+import { shutdownSignal } from "@aihot/backend/lib/shutdown";
+import { stopBoss } from "@aihot/backend/jobs/queue";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { collectSource, collectXShard, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { refreshSourceIcons } from "@aihot/backend/sources/icons";
 import { planXShards, shardQuery, selfThreadHandle, fetchXSearch } from "@aihot/backend/sources/x";
+import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 
 const T = tag();
@@ -31,10 +33,14 @@ const tweet = (p: { id: bigint; handle: string }) => ({
 
 let failNext = false;
 let failPage2 = 0;
+// A server error is retried by the provider; these tests need it to persist across every try.
+let failAlways = false;
+serverErrorRetryDelaysMs.fill(0);
 const queries: string[] = [];
 const socialdata = await stub((_hit, req) => {
   const q = new URL(req.url, "http://stub").searchParams.get("query") ?? "";
   queries.push(q);
+  if (failAlways) return new Reply(500, { error: "down" });
   if (failNext) {
     failNext = false;
     return new Reply(500, { error: "down" });
@@ -110,7 +116,7 @@ test("a page failing after the first keeps what was read and goes on from there 
   // Another watermark (still below every post): paid responses are reused only for the same search.
   await sql`UPDATE sources SET cursor = (cursor - 'lastOkAt') || ${sql.json({ lastTweetId: String(WATERMARK - 1n) })} WHERE id IN ${sql(IDS)}`;
   await sql`DELETE FROM articles WHERE source_id IN ${sql(IDS)}`;
-  failPage2 = 2; // the page, and the same run's second try at it from the stretch kept
+  failPage2 = 6; // every try at the page, in the first read and in the stretch kept for the same run
   const first = await collectXShard(`editorial:test-${T}`, IDS);
   assert.equal(first.status, "ok", "the accounts are not failed for a later page");
   assert.equal(first.found, 2, "the first page is kept");
@@ -125,6 +131,7 @@ test("a page failing after the first keeps what was read and goes on from there 
   const partial = await sql`SELECT status FROM receipts WHERE subject = ${`x-shard:editorial:test-${T}`}
     AND request->>'query' LIKE ${`%since_id:${WATERMARK - 1n}`} ORDER BY id`;
   assert.deepEqual(partial.map((r) => r.status), ["completed", "failed"], "only received pages complete; a failed page remains retryable");
+  failPage2 = 0;
   const second = await collectXShard(`editorial:test-${T}`, IDS);
   assert.equal(second.found, 2, "the next run reads the rest");
   const stored = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM articles WHERE source_id IN ${sql(IDS)}`;
@@ -178,8 +185,9 @@ test("a post in the ten minutes before a check leaves the next search those ten 
 test("a failed search fails every account of the shard and moves no watermark", async () => {
   await sql`UPDATE sources SET cursor = (cursor - 'lastOkAt') || ${sql.json({ lastTweetId: String(WATERMARK - 2n) })} WHERE id IN ${sql(IDS)}`;
   const watermark = String(WATERMARK - 2n);
-  failNext = true;
+  failAlways = true;
   const res = await collectXShard(`editorial:test-${T}`, IDS);
+  failAlways = false;
   assert.equal(res.status, "failed");
   for (const id of IDS) assert.equal((await cursorOf(id)).lastTweetId, watermark);
   const failed = await sql<{ n: number }[]>`
@@ -294,10 +302,10 @@ test("a failure's run and source health either both commit or neither does", asy
       IF NEW.last_error IS NOT NULL THEN RAISE EXCEPTION 'injected source health failure'; END IF;
       RETURN NEW; END $$`);
     await sql`CREATE TRIGGER fail_source_health BEFORE UPDATE ON sources FOR EACH ROW EXECUTE FUNCTION fail_source_health()`;
-    failNext = true;
+    failAlways = true;
     try {
       await assert.rejects(kind === "single" ? collectSource(IDS[0]!, { force: true }) : collectXShard(`editorial:health-${T}`, IDS), /injected source health failure/);
-    } finally { await sql`DROP TRIGGER fail_source_health ON sources`; await sql`DROP FUNCTION fail_source_health()`; }
+    } finally { failAlways = false; await sql`DROP TRIGGER fail_source_health ON sources`; await sql`DROP FUNCTION fail_source_health()`; }
     const runs = await sql`SELECT status FROM fetch_runs WHERE id > ${last!.id} AND source_id IN ${sql(ids)}`;
     assert.equal(runs.length, ids.length);
     assert.ok(runs.every(run => run.status === "running"), `${kind} rolls back its terminal state when source health could not commit`);

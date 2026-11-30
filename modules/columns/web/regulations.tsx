@@ -25,6 +25,7 @@ export async function loader({ request }: { request: Request }) {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "法规追踪",
     description: "国内外车载法规动态：征求意见稿、正式发布、修订与废止，第一时间追踪",
     path: "/regulations",

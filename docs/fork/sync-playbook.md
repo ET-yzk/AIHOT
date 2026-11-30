@@ -123,3 +123,14 @@ bash scripts/fork/wsl-test.sh --web              # 构建 + Playwright
   被 Ctrl-C 打断时，下一次 run 的 setup 会清。
 - Web 测试的系统库只装一次：`cd ~/project/AIHOT && export PATH=$HOME/.local/opt/node/bin:$PATH && sudo npx playwright install-deps`。
 
+## 2026-11-30 这次同步新增的坑
+
+- 镜像索引：`wsl-sync.sh` 在 rsync 后要 `git add -A`。只 `reset --hard` 时索引还是上一次提交的文件表，
+  `architecture.test.ts` 会去读上游已删除的 `followups.server.ts`。
+- 上游给 SocialData 加了 5xx 重试（默认 15s/30s，`serverErrorRetryDelaysMs`）。老测试里“失败一次”的桩会变成重试成功：
+  文件顶部 `serverErrorRetryDelaysMs.fill(0)`；需要持续失败时用跨请求的 flag，不要用一次性的 `failNext`。
+- 上游 v1 期号/期报删了本站字段（`kind`/`key`/`title`/`lead`）。合并后先跑 `reports-feed`、`report-issues`，按本站公开契约补回，别改测试。
+- 上游按站点名前缀认期号标题；本站自定义期号名（「车载周报」）会被当成标题。按 `· YYYY-Www` 后缀识别。
+- 安静期报（周/月）在前台要靠 `report.overview` 兜底；上游版 `ReportPaper` 只渲染 `report.lead`，安静周会空白。
+
+

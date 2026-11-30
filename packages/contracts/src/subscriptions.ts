@@ -1,6 +1,6 @@
 // Reader subscriptions: the first-party site API under /api/subscriptions. Not part of the public v1
 // interface; it may change with the website. The page (apps/web) and the api share these shapes.
-import type { ReportKind } from "./site.ts";
+import type { ReportKind } from "./reports.ts";
 
 /** The signed-in reader, as the page shows them. */
 export interface ReaderUserView {

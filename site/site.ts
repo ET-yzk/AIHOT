@@ -232,6 +232,9 @@ export const REPORTS = {
    * 现算一个），也不带「今日」（格子可能是很久以前的某一天）。三支共用。
    */
   quiet: {
+    /** 英文页与上游的引擎读这一对；下面按刊期分的三支是本站页面用的。 */
+    title: "今日安静，无大事发生",
+    paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`,
     note: `${subjectAfter("信源都盯过了，没有值得单独说的", "大事")}。`,
     daily: { title: "今日安静，无大事发生", paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。` },
     weekly: { paragraph: `${subjectAfter("北京时间 {start} 至 {end} 这一周，信源都盯过了，没有值得单独说的", "大事")}。` },

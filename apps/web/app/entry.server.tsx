@@ -1,15 +1,49 @@
 // Streaming SSR with the framework's shell/bot timing and request-aware error logging.
 import { PassThrough } from "node:stream";
 import { createReadableStreamFromReadable } from "@react-router/node";
-import { ServerRouter, type EntryContext } from "react-router";
-import { renderToPipeableStream, type RenderToPipeableStreamOptions } from "react-dom/server";
+import { ServerRouter, type EntryContext, type ServerInstrumentation } from "react-router";
+import { translator } from "@aihot/contracts/i18n";
+import { renderToStaticMarkup, renderToPipeableStream, type RenderToPipeableStreamOptions } from "react-dom/server";
 import { isbot } from "isbot";
+import { apiGet, documentRead } from "./lib/api.server.ts";
 import { handleError } from "./lib/errors.server.ts";
+
+/** Count just the page reads the root loader marked, with the final wire status (including .data redirects). */
+export const instrumentations: ServerInstrumentation[] = [{
+  handler(handler) {
+    handler.instrument({
+      async request(handle, { context }) {
+        const result = await handle();
+        const headers = context?.get(documentRead);
+        if (headers) void apiGet("/api/site/meta", { headers: { ...headers, "x-aihot-ssr-status": String(result.statusCode) } }).catch(() => {});
+      },
+    });
+  },
+}];
 
 export { handleError };
 export const streamTimeout = 5_000;
 
 export default function handleRequest(request: Request, responseStatusCode: number, responseHeaders: Headers, routerContext: EntryContext): Response | Promise<Response> {
+  const article = /^\/(en\/)?items\/[^/]+(?:\/original)?\/?$/.exec(new URL(request.url).pathname);
+  if (responseStatusCode === 404 && article) {
+    const en = Boolean(article[1]);
+    const t = translator(en ? "en" : "zh");
+    const title = t("文章不存在", "Article not found");
+    responseHeaders.set("Content-Type", "text/html; charset=utf-8");
+    const page = <html lang={en ? "en" : "zh-CN"}>
+      <head>
+        <meta charSet="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta name="robots" content="noindex" /><link rel="icon" href="data:," /><title>{title}</title>
+        <style>{":root{color-scheme:light dark}body{font:1rem/1.7 system-ui;margin:12vh auto;padding:0 1.5rem;max-width:38rem}a{color:inherit;margin-inline-end:1.5rem}"}</style>
+      </head>
+      <body><main>
+        <h1>{title}</h1><p>{t("可以检查链接，或去看看最新动态。", "Check the link or browse the latest articles.")}</p>
+        <a href={en ? "/en" : "/"}>{t("首页", "Home")}</a><a href={en ? "/en/all" : "/all"}>{t("全部动态", "All news")}</a>
+      </main></body>
+    </html>;
+    return new Response(request.method === "HEAD" ? null : "<!doctype html>" + renderToStaticMarkup(page), { status: 404, headers: responseHeaders });
+  }
   if (request.method.toUpperCase() === "HEAD") return new Response(null, { status: responseStatusCode, headers: responseHeaders });
   return new Promise((resolve, reject) => {
     let shellRendered = false;

@@ -25,6 +25,7 @@ export async function loader({ request }: { request: Request }) {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "NCAP 评测",
     description: "C-NCAP、Euro NCAP、IVISTA 等测评结果与规程更新",
     path: "/ncap",

@@ -1,6 +1,7 @@
 // Beijing (Asia/Shanghai, fixed UTC+8, no DST) calendar helpers shared by web and backend.
 
-const OFFSET_MS = 8 * 3600 * 1000;
+export const BEIJING_OFFSET_MS = 8 * 3600 * 1000;
+const OFFSET_MS = BEIJING_OFFSET_MS;
 
 /** YYYY-MM-DD of the instant in Beijing time. */
 export function beijingDate(instant: Date | string | number): string {
@@ -26,6 +27,20 @@ export function beijingIso(instant: Date | string | number): string {
 export function monthDay(date: string, today?: string): string {
   const year = today && date.slice(0, 4) !== today.slice(0, 4) ? `${date.slice(0, 4)}年` : "";
   return `${year}${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "Nov 24" of a calendar date (YYYY-MM-DD); a day of another year than `today` carries it: "Feb 19, 2019". English pages. */
+export function monthDayEn(date: string, today?: string): string {
+  const md = `${MONTHS[Number(date.slice(5, 7)) - 1]!.slice(0, 3)} ${Number(date.slice(8, 10))}`;
+  return today && date.slice(0, 4) !== today.slice(0, 4) ? `${md}, ${date.slice(0, 4)}` : md;
+}
+
+/** "November 24, 2026" of a calendar date, "November 2026" of a month label (YYYY-MM). English pages. */
+export function longDateEn(date: string): string {
+  const month = MONTHS[Number(date.slice(5, 7)) - 1]!;
+  return date.length > 7 ? `${month} ${Number(date.slice(8, 10))}, ${date.slice(0, 4)}` : `${month} ${date.slice(0, 4)}`;
 }
 
 /** "9月29日" in Beijing time. */
@@ -56,6 +71,13 @@ const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四
 
 export function beijingWeekday(date: string): string {
   return WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
+}
+
+const WEEKDAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** "Tuesday" of a calendar date (YYYY-MM-DD). English pages. */
+export function weekdayEn(date: string): string {
+  return WEEKDAYS_EN[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
 }
 
 /** ISO week label (e.g. 2026-W38) of a calendar date. */
@@ -92,8 +114,9 @@ export function isoWeekRange(label: string): { start: string; end: string } | nu
 export function monthRange(label: string): { start: string; end: string } | null {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(label);
   if (!m) return null;
-  const next = Number(m[2]) === 12 ? `${Number(m[1]) + 1}-01-01` : `${m[1]}-${String(Number(m[2]) + 1).padStart(2, "0")}-01`;
-  return { start: `${label}-01`, end: addDays(next, -1) };
+  const d = new Date(0);
+  d.setUTCFullYear(Number(m[1]), Number(m[2]), 0);
+  return { start: `${label}-01`, end: `${label}-${String(d.getUTCDate()).padStart(2, "0")}` };
 }
 
 export function isValidDate(date: string): boolean {

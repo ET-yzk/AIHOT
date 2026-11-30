@@ -17,6 +17,7 @@ export function meta({ loaderData }: { loaderData?: { data: SourceTableDetail } 
   const row = loaderData?.data;
   const summary = row?.fields.find((field) => field.label === "核心摘要")?.value;
   return pageMeta({
+    locale: "zh",
     title: row ? (row.code ? `${row.code} ${row.title}` : row.title) : "法规条目",
     description: (Array.isArray(summary) ? summary.join(" ") : summary)?.slice(0, 120) ?? "车载法规与测评规程台账",
     path: `/sources/${row?.slug ?? ""}`,

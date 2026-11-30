@@ -25,6 +25,7 @@ export async function loader({ request }: { request: Request }) {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "车企动态",
     description: "整车厂与零部件伙伴的技术合作、产品规划与市场动向",
     path: "/oem",

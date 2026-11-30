@@ -8,7 +8,7 @@ import { SELECTION } from "@aihot/industry/selection";
 import { SITE } from "@aihot/site";
 import { MODELS } from "@aihot/backend/providers/llm";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
-import { config, credential, REPO_ROOT } from "@aihot/backend/config";
+import { config, credential, modelCallsEnabled, REPO_ROOT } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 
 /** The gateway limit we stay under (design §9.4): the model service must not be budgeted above it. */
@@ -109,7 +109,7 @@ else {
 
 // ── 5. the switches a deploy expects ────────────────────────────────────────────────────
 say(process.env.COLLECT_ENABLED !== "false", "COLLECT_ENABLED", "关掉以后信源不再抓取");
-say(config.modelCallsEnabled, "MODEL_CALLS_ENABLED", "关掉以后不会有中文标题和摘要");
+say(modelCallsEnabled(), "MODEL_CALLS_ENABLED", "关掉以后不会有中文标题和摘要");
 note("site", `${SITE.name} · ${CATEGORIES.length} 个分类 · 首页 ${config.siteUrl}`);
 if (config.allowPrivateNetworkFetch) note("ALLOW_PRIVATE_NETWORK_FETCH 是打开的", "生产环境会拒绝启动，只用于本机调试");
 

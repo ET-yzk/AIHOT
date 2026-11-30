@@ -3,7 +3,7 @@ import { data, useLoaderData } from "react-router";
 import type {
   DeliveryStatus, DeliveryView, FavoriteSuggestion, ReaderMe, SubscriptionInput, SubscriptionOptions,
 } from "@aihot/contracts/subscriptions";
-import { REPORT_NAMES } from "@aihot/contracts/site";
+import { REPORT_NAMES } from "@aihot/contracts/reports";
 import { EDITION_WHEN, SITE } from "@aihot/site";
 import { API_BASE_URL, loadOr404 } from "../../../apps/web/app/lib/api.server";
 import { pageMeta } from "../../../apps/web/app/lib/seo";
@@ -22,6 +22,7 @@ export function headers() {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "订阅",
     description: `用飞书登录，订阅 ${SITE.name} 的日报、周报和月报，直接发到你的飞书单聊。`,
     path: "/subscriptions",

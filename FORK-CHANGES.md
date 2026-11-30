@@ -9,6 +9,33 @@
 
 ---
 
+## 2026-11-30 · 第十次合并：上游 `b61982f`（英文版与 i18n 重构）
+
+上游 70 个提交、319 个文件（+13220/−5681），32 个冲突文件。合并策略不变：代码取上游结构 + 本站语义，
+测试整包取本站夹具再按上游新语义补。上游新引入的英文/多语言层（`contracts/english.ts`、`contracts/i18n.ts`、
+`backend/publication/english.ts`、`web/lib/i18n.ts`、`serverModules().english`、`ENGLISH` 配置）原样接收；
+本站 `site/site.ts` 导出 `ENGLISH = null`，没有英文版，`tests/industry-english.standalone.test.ts` 随之跳过。
+
+保留并修复的分叉：
+
+- **报告读层**（`publication/reports.ts`）：`links.portal`；`quiet` 期号（无条目且无快讯才算安静，索引 SQL 补 `flashCount`）；
+  v1 期号索引与期报恢复本站字段 `kind`/`key`/`title`/`lead`（上游只留 `week`/`month`）；安静期报在前台显示存储的安静句
+  （`ReportPaper` 的 `overview` 兜底，周/月安静期不再空白）。
+- **期号标题**：上游按 `${SITE.name} 周报` 前缀识别期号，本站周报叫「车载周报」；恢复按 `· YYYY-Www` / `· YYYY-MM` 后缀识别，
+  期号不会当标题。
+- **报告编排**（`reports/compose.ts`）：整包保留本站版（blocks/silence/quiet 时段/`modelRoute`/`skippableGap`），只把
+  `shutdownSignal` 的 import 改到 `lib/shutdown.ts`、`SECTION_ORDER` 改用 `SECTIONS.map`。
+- **模块**：`modules/subscriptions`（读者飞书订阅）保留；`notify/feishu.ts` 恢复 `sendDirectMessage` 与 `FEISHU_API_BASE` 测试接缝
+  （上游写死 `open.feishu.cn`，本地假服务收不到请求）。
+- **采集**：`apps/api/src/routes/ingest.ts` 恢复按请求读取 `INGEST_RATE_LIMIT`（上游改回常量会冻结启动时的值）；
+  `tests/x-shards.test.ts` 适配上游新加的 5xx 重试（`serverErrorRetryDelaysMs.fill(0)`，失败桩改成跨重试持续失败）。
+- **测试基础设施**：`scripts/fork/wsl-sync.sh` 在 rsync 后 `git add -A`，否则 `architecture.test.ts` 读 `git ls-files` 看到的是
+  上次提交的文件表（`followups.server.ts` 已随上游重构删除）。
+- **表结构/环境变量**：`service_prices.updated_at` 补进后台查询；`FEISHU_API_BASE` 现在有代码读取；
+  `tests/discovery-scope.test.ts`、`tests/topic-cache-deadline.test.ts` 的夹具改为一次读取的固定过去时间。
+
+验证（2026-11-30，WSL）：`npm run typecheck` 0；整包 **1288 条，1261 通过 / 0 失败**（27 跳过）；
+`test:standalone` **304 通过 / 0 失败**（4 跳过）；`test:web` **89 通过 / 0 失败**（2 跳过）。
 ## 2026-11-24 · 同步后的对齐（上游测试、风格门、本机备份工具）
 
 同一次同步（`dev` ← `main` `005bd78`）之后按上游的测试与门禁逐条对齐；保留的分叉只在车载行业的夹具上。

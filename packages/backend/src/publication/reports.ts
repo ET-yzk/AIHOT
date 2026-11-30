@@ -1,7 +1,8 @@
 // Reports through the public read layer: website DTOs and the v1 shapes. Only real reports are
 // listed; a missing date is a 404, never another day. Withdrawn citations are marked, not shown.
-import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEntry, ReportKind } from "@aihot/contracts/site";
+import type { PeriodKind, ReportCitation, ReportDetail, ReportIndexEntry, ReportKind, ReportNavigationEntry } from "@aihot/contracts/reports";
 import { REPORTS, SITE, withSubject } from "@aihot/site";
+import { survivingStory } from "../events/identity.ts";
 import { sql } from "../db.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
@@ -11,7 +12,88 @@ import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";
 import { mentionsIn } from "./mentions.ts";
 
-export type { ReportKind };
+export type { PeriodKind, ReportKind };
+
+/** Stable daily section key carried on v1 sections without entering JSON wire output (for English section labels). */
+export const SECTION_KEY = Symbol("section key");
+
+export interface V1ReportLinks { portal: string | null; original: string }
+export interface V1ReportSource { id?: string; name: string }
+export interface V1ReportAttribution { name: string; url: string }
+export interface V1DailyItem {
+  id: string | null;
+  title: string;
+  summary: string;
+  source: V1ReportSource;
+  links: V1ReportLinks;
+  attribution: V1ReportAttribution;
+}
+export interface V1DailyFlash {
+  id: string | null;
+  title: string;
+  source: V1ReportSource;
+  links: V1ReportLinks;
+  publishedAt: string;
+  attribution: V1ReportAttribution;
+}
+export interface V1DailySection {
+  label: string;
+  items: V1DailyItem[];
+  [SECTION_KEY]?: string;
+}
+export interface V1DailyReport {
+  date: string;
+  generatedAt: string;
+  windowStart: string;
+  windowEnd: string;
+  links: { portal: string };
+  attribution: V1ReportAttribution;
+  lead: { title: string; leadParagraph: string } | null;
+  sections: V1DailySection[];
+  flashes: V1DailyFlash[];
+  highlights: V1DailyItem[];
+}
+export interface V1DailyResponse {
+  schemaVersion: 1;
+  report: V1DailyReport;
+}
+export interface V1PeriodItem {
+  id: string | null;
+  title: string;
+  summary: string;
+  source: V1ReportSource;
+  links: V1ReportLinks;
+  publishedAt: string | null;
+  attribution: V1ReportAttribution;
+}
+export interface V1PeriodSection {
+  label: string;
+  summary: string | null;
+  items: V1PeriodItem[];
+}
+export interface V1PeriodReport {
+  kind: PeriodKind;
+  key: string;
+  title: string;
+  lead: { title: string; leadParagraph: string | null } | null;
+  week?: string;
+  month?: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  generatedAt: string;
+  windowStart: string;
+  windowEnd: string;
+  links: { portal: string };
+  attribution: V1ReportAttribution;
+  headline: string | null;
+  overview: string | null;
+  sections: V1PeriodSection[];
+  [COMPOSED_OVERVIEW]?: ComposedOverview;
+}
+export interface V1PeriodResponse {
+  schemaVersion: 1;
+  report: V1PeriodReport;
+}
 
 interface ReportRow {
   kind: ReportKind;
@@ -41,14 +123,7 @@ async function availability(ids: string[]): Promise<Map<string, Availability>> {
     SELECT p.article_id AS id, (${listedCondition(new Date())}) AS available, p.summary, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
       live_st.public_id::text AS story_id, coalesce(p.published_at, p.discovered_at) AS at
     FROM publications p LEFT JOIN sources s ON s.id = p.source_id
-    LEFT JOIN LATERAL (
-      WITH RECURSIVE chain AS (
-        SELECT id, public_id, merged_into FROM stories WHERE id = p.story_id
-        UNION ALL
-        SELECT st.id, st.public_id, st.merged_into FROM stories st JOIN chain c ON st.id = c.merged_into
-      )
-      SELECT public_id FROM chain WHERE merged_into IS NULL LIMIT 1
-    ) live_st ON p.story_id IS NOT NULL
+    LEFT JOIN LATERAL (${survivingStory(sql`p.story_id`)}) live_st ON p.story_id IS NOT NULL
     WHERE p.article_id IN ${sql(ids)}`;
   for (const r of rows) {
     out.set(r.id, {
@@ -172,22 +247,39 @@ async function dailyLeads(rows: Array<{ key: string; content: Record<string, any
   return leads;
 }
 
+/** What a composed overview says: how many stories the issue carries and the titles it names, each with its article. */
+export interface ComposedOverview {
+  count: number;
+  named: Array<{ title: string; itemId: string | null }>;
+}
+
+/**
+ * Kept on a weekly's or monthly's answer whose overview periodOverview composed, under this key, which JSON leaves
+ * out: English pages say that overview in English (publication/english.ts).
+ */
+export const COMPOSED_OVERVIEW = Symbol("composed overview");
+
 /**
  * A weekly's or monthly's overview: the one written for it, else what it carries, naming the first three
  * of its lead, highlights and entries still public. `gone` must cover every entry.
  */
-function periodOverview(content: Record<string, any>, kind: "weekly" | "monthly", gone: Set<string>): string | null {
+function periodOverview(content: Record<string, any>, kind: "weekly" | "monthly", gone: Set<string>): { text: string | null; composed: ComposedOverview | null } {
   const changed = entriesOf(content, "periodic").some((e) => e.itemId && gone.has(e.itemId));
-  if (!changed && typeof content.overview === "string" && content.overview) return content.overview;
+  if (!changed && typeof content.overview === "string" && content.overview) return { text: content.overview, composed: null };
   const shown = leadCandidates(content, "periodic").filter((e) => !e.itemId || !gone.has(String(e.itemId)));
-  if (!shown.length) return null;
-  return `${kind === "weekly" ? "本周" : "本月"} ${shown.length} ${REPORTS.entry.measure}${REPORTS.entry.noun}，最受关注的是：${shown.slice(0, 3).map((e) => e.title).join("；")}。`;
+  if (!shown.length) return { text: null, composed: null };
+  const named = shown.slice(0, 3).map((e) => ({ title: String(e.title), itemId: e.itemId ? String(e.itemId) : null }));
+  return {
+    text: `${kind === "weekly" ? "本周" : "本月"} ${shown.length} ${REPORTS.entry.measure}${REPORTS.entry.noun}，最受关注的是：${named.map((n) => n.title).join("；")}。`,
+    composed: { count: shown.length, named },
+  };
 }
 
-/** A weekly or monthly's own headline. An issue whose name is only its period ("<期名> · 2026-W38") has none;
- * the key at the end is what identifies it, because the word for the period comes from the pack. */
+/** A weekly or monthly's own headline; the composer's "<site name> 周报 · 2026-W38" names the issue, not its news. */
 function periodicHeadline(content: Record<string, any>): string | null {
   const text = String(content.headline ?? content.title ?? "");
+  // The site's own issue names ("车载周报 · 2097-W30") are addresses, not headlines; a site may word
+  // them however it likes, so the period suffix decides, not the site name.
   return text && !/ · \d{4}(-(W\d{2}|\d{2}))?$/.test(text) ? text : null;
 }
 
@@ -391,7 +483,8 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
   const avail = await issueAvailability(c);
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
   const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
-  const overview = kind === "daily" ? c.overview ?? null : periodOverview(c, kind, gone);
+  const period = kind === "daily" ? null : periodOverview(c, kind, gone);
+  const overview = kind === "daily" ? c.overview ?? null : period!.text;
   // An earlier weekly's or monthly's picture is captioned with the item it comes from.
   const [{ prev, next }, picture] = await Promise.all([neighbors(kind, key), leadItem?.itemId && leadItem.available ? leadCover(leadItem.itemId) : null]);
   const cover = picture && leadItem ? { ...picture, caption: kind === "daily" || c.leadItemId ? null : leadItem.title } : null;
@@ -402,7 +495,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
       : c.lead ? { ...c.lead, leadParagraph: overview ?? "" } : (headline ? { title: headline, leadParagraph: overview ?? "" } : null);
   const title = kind === "daily" ? `${withSubject("日报")} · ${key}`
     : String((hasCitedLead && c.title === headline ? named?.title : c.title) ?? (kind === "weekly" ? `${SITE.name} 周报 · ${key}` : `${SITE.name} 月报 · ${key}`));
-  return {
+  const detail: ReportDetail = {
     kind,
     key,
     issueNumber: r.issue_number,
@@ -414,9 +507,6 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     highlights,
     sections,
     flashes,
-    // Frozen with the edition: the issue keeps naming the dates as it saw them, not as they are today.
-    blocks: (c.blocks ?? []) as ReportDetail["blocks"],
-    silence: (c.silence ?? []) as string[],
     cover,
     metrics: {
       ...c.metrics,
@@ -429,6 +519,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     // The texts the issue's page draws: its lead, overview and each section's summary and stories.
     mentions: await mentionsIn([lead?.leadParagraph, overview, ...sections.flatMap((s) => [s.summary, ...s.items.map((i) => i.summary)])]),
   };
+  return period?.composed ? Object.assign(detail, { [COMPOSED_OVERVIEW]: period.composed }) : detail;
 }
 
 /**
@@ -441,7 +532,7 @@ export async function firstDaily(itemId: string): Promise<{ key: string; lead: b
   // Every daily citing it anywhere, oldest first. strict: in lax mode `.**` reaches every array member a second time.
   const issues = await sql<{ key: string; content: Record<string, any> }[]>`
     SELECT key, content FROM reports
-    WHERE kind = 'daily' AND jsonb_path_exists(content, 'strict $.**.itemId ? (@ == $id)', jsonb_build_object('id', ${itemId}::text))
+    WHERE kind = 'daily' AND jsonb_path_query_array(content, 'strict $.**.itemId') ? ${itemId}
     ORDER BY key`;
   for (const { key, content } of issues) {
     const shown = issueAsShown("daily", content, await issueAvailability(content));
@@ -477,6 +568,7 @@ export async function listReports(kind: ReportKind, limit = INDEX_LIMIT): Promis
   const gone = index.gone;
   return rows.map((r) => {
     const entries = entriesOf(r.content, shape);
+    const flashes = Array.isArray(r.content.flashes) ? r.content.flashes.length : (r.content.flashCount ?? 0);
     return {
       key: r.key,
       issueNumber: r.issue_number,
@@ -484,7 +576,7 @@ export async function listReports(kind: ReportKind, limit = INDEX_LIMIT): Promis
       count: entries.length,
       // Nothing to read at all: no cited entry and no flash — the same rule the issue's own page applies
       // (ReportPaper's `quiet`), so the calendar's muted dot cannot disagree with the page it opens.
-      quiet: entries.length === 0 && (r.content.flashCount ?? 0) === 0,
+      quiet: entries.length === 0 && flashes === 0,
     };
   });
 }
@@ -554,7 +646,22 @@ export async function dailyWithNotes(date: string | "latest") {
     const otherSources = Number(i.sources) > 1 ? Number(i.sources) - 1 : 0;
     if (otherSources || related.length || i.followUp) notes.set(i.itemId ? String(i.itemId) : (links(i).portal ?? links(i).original), { otherSources, related, followUp: i.followUp ?? null });
   }
-  const body = {
+  const sections: V1DailySection[] = (c.sections ?? []).map((s: any) => {
+    const section: V1DailySection = {
+      label: String(s.label),
+      items: (s.items ?? []).filter(ok).map((i: any): V1DailyItem => ({
+        id: i.itemId ? String(i.itemId) : null,
+        title: String(i.title),
+        summary: String(metadata(i).summary ?? ""),
+        source: sourceOf(i),
+        links: links(i),
+        attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
+      })),
+    };
+    if (typeof s.key === "string") section[SECTION_KEY] = s.key;
+    return section;
+  });
+  const body: V1DailyResponse = {
     schemaVersion: 1 as const,
     report: {
       date: r.key,
@@ -564,18 +671,8 @@ export async function dailyWithNotes(date: string | "latest") {
       links: { portal: url },
       attribution: attribution(url),
       lead: lead ? { title: lead.title, leadParagraph: lead.leadParagraph ?? "" } : null,
-      sections: (c.sections ?? []).map((s: any) => ({
-        label: String(s.label),
-        items: (s.items ?? []).filter(ok).map((i: any) => ({
-          id: i.itemId ? String(i.itemId) : null,
-          title: String(i.title),
-          summary: String(metadata(i).summary ?? ""),
-          source: sourceOf(i),
-          links: links(i),
-          attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
-        })),
-      })),
-      flashes: (c.flashes ?? []).filter(ok).map((i: any) => ({
+      sections,
+      flashes: (c.flashes ?? []).filter(ok).map((i: any): V1DailyFlash => ({
         id: i.itemId ? String(i.itemId) : null,
         title: String(i.title),
         source: sourceOf(i),
@@ -583,7 +680,7 @@ export async function dailyWithNotes(date: string | "latest") {
         publishedAt: metadata(i).publishedAt ?? r.generated_at.toISOString(),
         attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
       })),
-      highlights: highlights.map((i: any) => ({
+      highlights: highlights.map((i: any): V1DailyItem => ({
         id: i.itemId ? String(i.itemId) : null,
         title: String(i.title),
         summary: String(metadata(i).summary ?? ""),
@@ -596,7 +693,7 @@ export async function dailyWithNotes(date: string | "latest") {
   return { body, notes, leadItemId: lead?.itemId ?? null };
 }
 
-export async function v1Daily(date: string | "latest") {
+export async function v1Daily(date: string | "latest"): Promise<V1DailyResponse | null> {
   return (await dailyWithNotes(date))?.body ?? null;
 }
 
@@ -604,9 +701,11 @@ export interface FeedIssue {
   key: string;
   generatedAt: Date;
   headline: string | null;
-  /** A daily's lead paragraph; a weekly's or monthly's overview. */
+  /** A daily's lead paragraph; a weekly's or monthly's overview (one composed by rule keeps COMPOSED_OVERVIEW). */
   leadParagraph: string | null;
-  sections: Array<{ label: string; items: Array<{ title: string; link: string }> }>;
+  /** The article the headline and lead are about. */
+  leadItemId: string | null;
+  sections: Array<{ key?: string; label: string; items: Array<{ id: string; title: string }> }>;
 }
 
 /**
@@ -618,7 +717,7 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
     ? await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
       SELECT key, generated_at, jsonb_build_object(
         'lead', content->'lead', 'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
-        'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('label', s->'label', 'items',
+        'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('key', s->'key', 'label', s->'label', 'items',
           (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title') ORDER BY ord), '[]'::jsonb)
            FROM jsonb_array_elements(coalesce(s->'items', '[]'::jsonb)) WITH ORDINALITY AS e(i, ord))) ORDER BY sord), '[]'::jsonb)
           FROM jsonb_array_elements(coalesce(content->'sections', '[]'::jsonb)) WITH ORDINALITY AS x(s, sord))) AS content
@@ -637,25 +736,27 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
-    const groups: Array<{ label: unknown; items?: Array<Record<string, any>> }> = kind === "daily"
-      ? (r.content.sections ?? []).map((s: any) => ({ label: s.label, items: s.items }))
+    const groups: Array<{ key?: string; label: unknown; items?: Array<Record<string, any>> }> = kind === "daily"
+      ? (r.content.sections ?? []).map((s: any) => ({ ...(typeof s.key === "string" ? { key: s.key } : {}), label: s.label, items: s.items }))
       : (r.content.themes ?? []).map((t: any) => ({ label: t.heading, items: t.storyRefs }));
-    return {
+    const period = kind === "daily" ? null : periodOverview(r.content, kind, gone);
+    const issue: FeedIssue = {
       key: r.key,
       generatedAt: r.generated_at,
       headline: lead?.title ?? null,
-      leadParagraph: kind === "daily" ? lead?.leadParagraph ?? null : periodOverview(r.content, kind, gone),
+      leadParagraph: period ? period.text : lead?.leadParagraph ?? null,
+      leadItemId: typeof r.content.leadItemId === "string" && !gone.has(r.content.leadItemId) ? r.content.leadItemId : null,
       sections: groups.map((g) => ({
+        ...(g.key ? { key: g.key } : {}),
         label: String(g.label),
-        items: (g.items ?? []).filter((i) => i.itemId && !gone.has(i.itemId)).map((i) => ({ title: String(i.title), link: itemUrl(i.itemId) })),
+        items: (g.items ?? []).filter((i) => i.itemId && !gone.has(i.itemId)).map((i) => ({ id: String(i.itemId), title: String(i.title) })),
       })).filter((s) => s.items.length > 0),
     };
+    return period?.composed ? Object.assign(issue, { [COMPOSED_OVERVIEW]: period.composed }) : issue;
   });
 }
 
 // v1 weeklies and monthlies
-
-export type PeriodKind = "weekly" | "monthly";
 
 /** A weekly's or monthly's own key and calendar days: { week, periodStart, periodEnd } or { month, … }. */
 function periodOf(kind: PeriodKind, key: string) {
@@ -663,12 +764,7 @@ function periodOf(kind: PeriodKind, key: string) {
   return { ...(kind === "weekly" ? { week: key } : { month: key }), periodStart: range?.start ?? null, periodEnd: range?.end ?? null };
 }
 
-/** Whether a weekly or monthly key is a real ISO week (2026-W39) or calendar month (2026-09). */
-export function isPeriodKey(kind: PeriodKind, key: string): boolean {
-  return (kind === "weekly" ? isoWeekRange(key) : monthRange(key)) !== null;
-}
-
-/** The v1 index of weeklies or monthlies, newest first: kind, key, days, headline and link. */
+/** The v1 index of weeklies or monthlies, newest first: key, days, headline and link. */
 export async function v1Periods(kind: PeriodKind, limit: number) {
   const index = await reportIndex(kind);
   const items = index.rows.slice(0, limit).map((r) => {
@@ -686,13 +782,10 @@ export async function v1Periods(kind: PeriodKind, limit: number) {
 }
 
 /**
- * A weekly or monthly as a content feed (CT-5): what an out-of-tree renderer needs is content, not a
- * rendered card — the edited sections with their introductions and each cited story's own fields. A theme
- * the editor left without a citation carries nothing to render, so it is dropped here as it is on the
- * page. A citation that is no longer public is dropped here exactly as it is on the page, in the feed and
- * in the index, so a withdrawn story cannot keep standing as this issue's lead (`gone` drives `lead`).
+ * A weekly or monthly in v1: its headline, overview and sections, each with its introduction and the
+ * items it carries in order. Withdrawn items are left out; source names are as stored, like the daily's.
  */
-export async function v1Period(kind: PeriodKind, key: string | "latest") {
+export async function v1Period(kind: PeriodKind, key: string | "latest"): Promise<V1PeriodResponse | null> {
   const [r] = key === "latest"
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
@@ -703,42 +796,43 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
   const ok = (i: Record<string, any>) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
   const gone = goneIn(avail);
   const url = periodUrl(kind, r.key);
+  const period = periodOverview(c, kind, gone);
   const lead = issueLead(c, "periodic", gone);
-  return {
-    schemaVersion: 1 as const,
-    report: {
-      kind,
-      key: r.key,
-      ...periodOf(kind, r.key),
-      title: lead?.title ?? "",
-      generatedAt: r.generated_at.toISOString(),
-      windowStart: r.window_start.toISOString(),
-      windowEnd: r.window_end.toISOString(),
-      links: { portal: url },
-      attribution: attribution(url),
-      headline: lead?.title ?? null,
-      lead: lead ? { title: lead.title, leadParagraph: lead.leadParagraph ?? null } : null,
-      overview: periodOverview(c, kind, gone),
-      sections: (c.themes ?? []).map((t: any) => ({
-        label: String(t.heading),
-        summary: sectionSummary(t, avail),
-        items: (t.storyRefs ?? []).filter(ok).map((i: any) => {
-          const a = i.itemId ? avail.get(i.itemId) : undefined;
-          const metadata = citationMetadata(i, a);
-          const sourceId = a?.sourceId ?? (typeof i.sourceId === "string" ? i.sourceId : null);
-          return {
-            id: i.itemId ? String(i.itemId) : null,
-            title: String(i.title),
-            summary: String(metadata.summary ?? ""),
-            source: { ...(sourceId ? { id: sourceId } : {}), name: metadata.sourceName },
-            links: { portal: i.itemId ? itemUrl(i.itemId) : null, original: metadata.sourceUrl },
-            publishedAt: metadata.publishedAt,
-            attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
-          };
-        }),
-      })).filter((s: { items: unknown[] }) => s.items.length > 0),
-    },
+  const sections: V1PeriodSection[] = (c.themes ?? []).map((t: any): V1PeriodSection => ({
+    label: String(t.heading),
+    summary: sectionSummary(t, avail),
+    items: (t.storyRefs ?? []).filter(ok).map((i: any): V1PeriodItem => {
+      const a = i.itemId ? avail.get(i.itemId) : undefined;
+      const metadata = citationMetadata(i, a);
+      const sourceId = a?.sourceId ?? (typeof i.sourceId === "string" ? i.sourceId : null);
+      return {
+        id: i.itemId ? String(i.itemId) : null,
+        title: String(i.title),
+        summary: String(metadata.summary ?? ""),
+        source: { ...(sourceId ? { id: sourceId } : {}), name: metadata.sourceName },
+        links: { portal: i.itemId ? itemUrl(i.itemId) : null, original: metadata.sourceUrl },
+        publishedAt: metadata.publishedAt,
+        attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
+      };
+    }),
+  })).filter((s: V1PeriodSection) => s.items.length > 0);
+  const report: V1PeriodReport = {
+    kind,
+    key: r.key,
+    ...periodOf(kind, r.key),
+    title: lead?.title ?? "",
+    generatedAt: r.generated_at.toISOString(),
+    windowStart: r.window_start.toISOString(),
+    windowEnd: r.window_end.toISOString(),
+    links: { portal: url },
+    attribution: attribution(url),
+    headline: lead?.title ?? null,
+    lead: lead ? { title: lead.title, leadParagraph: lead.leadParagraph ?? null } : null,
+    overview: period.text,
+    sections,
   };
+  // An overview composed by rule is said in English from the titles it names (publication/english.ts).
+  return { schemaVersion: 1 as const, report: period.composed ? Object.assign(report, { [COMPOSED_OVERVIEW]: period.composed }) : report };
 }
 
 export function reportNavigation(kind: ReportKind, index: ReportIndexEntry[], key: string): ReportNavigationEntry[] {
@@ -753,7 +847,6 @@ export async function loadReportNavigation(kind: ReportKind, key: string) {
   return reportNavigation(kind, await listReports(kind), key);
 }
 
-/** A closed daily month for the archive's lazy load: keys, numbers and titles only — no calendar flags. */
 export async function loadReportMonth(kind: ReportKind, month: string) {
   return (await listReports(kind)).filter((e) => e.key.startsWith(month)).map(({ key, issueNumber, title }) => ({ key, issueNumber, title }));
 }

@@ -17,6 +17,7 @@ import { queueProcessing, registerExtractionJobs } from "@aihot/backend/jobs/con
 import { rerun } from "@aihot/backend/admin/content";
 import { fetchDetail } from "@aihot/backend/sources/web-list";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
+import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
 
 const sourceId = `extract-consistency-${tag()}`;
 const body = "This is the original article, with enough substantive text to extract its paragraphs. ".repeat(12);
@@ -68,6 +69,8 @@ const jina = http.createServer((_req, res) => {
 await new Promise<void>(resolve => jina.listen(0, "127.0.0.1", resolve));
 process.env.JINA_BASE_URL = `http://127.0.0.1:${(jina.address() as { port: number }).port}`;
 config.allowPrivateNetworkFetch = true;
+// Server errors are asked again at once here, not after the production waits.
+serverErrorRetryDelaysMs.fill(0);
 before(async () => {
   await sql`INSERT INTO sources(id,name,kind) VALUES (${sourceId},'Extraction consistency','rss')`;
   await sql`UPDATE budgets SET per_minute=1000,per_hour=1000,per_day=1000 WHERE service='socialdata'`;

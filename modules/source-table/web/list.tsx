@@ -52,6 +52,7 @@ export async function loader({ request }: { request: Request }) {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "法规信源",
     description: "车载法规与测评规程台账：按生命周期、地区与业务分类查全部法规，含实施日期、影响评估与官方原文。",
     path: "/sources",
@@ -163,7 +164,6 @@ function PageLink({ to, children, current }: { to: string; children: React.React
 export default function SourceTablePage() {
   const { data } = useLoaderData<{ data: ListResult }>();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const filters = useRef<HTMLDetailsElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ top: false, bottom: false });

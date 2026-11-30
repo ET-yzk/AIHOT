@@ -15,7 +15,8 @@ import { reportFeed } from '@aihot/backend/publication/feeds';
 import { llmsTxt } from '@aihot/backend/publication/llms';
 import { stopBoss } from '@aihot/backend/jobs/queue';
 import { buildApp } from '../apps/api/src/app.ts';
-import type { ReportKind, SiteItemDetail } from '@aihot/contracts/site';
+import type { ReportKind } from '@aihot/contracts/reports';
+import type { SiteItemDetail } from '@aihot/contracts/site';
 import { CATEGORY_KEYS } from '@aihot/contracts/taxonomy';
 
 const T = tag();

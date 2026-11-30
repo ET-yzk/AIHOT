@@ -13,13 +13,15 @@ after(async () => { await app.close(); await closeDb(); });
 
 test("llms and sitemap build from current topic scope rather than a cached directory", async () => {
   const source = `discovery-topics-${tag()}`;
+  // One clock read for every fixture: the page's window is judged against this, not two different now()s.
+  const at = new Date(Date.now() - 120_000);
   await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discovery topics','rss','T1','editorial')`;
   for (let i = 0; i < 20; i++) {
     const id = `${source}-${i}`;
     await sql`INSERT INTO articles (id,source_id,identity_key,url,title,timeline_at,discovered_at)
-      VALUES (${id},${source},${id},${`https://example.org/${id}`},'Geely',now(),now())`;
+      VALUES (${id},${source},${id},${`https://example.org/${id}`},'Geely',${at},${at})`;
     await sql`INSERT INTO publications (article_id,source_id,title,summary,url,timeline_at,discovered_at,sort_at,selected,eligible,visible_after,tags,channel,category)
-      VALUES (${id},${source},'吉利发布新车型','Summary',${`https://example.org/${id}`},now(),now(),now(),true,true,now() - interval '1 minute',ARRAY['entity:geely'],'news','vehicle')`;
+      VALUES (${id},${source},'吉利发布新车型','Summary',${`https://example.org/${id}`},${at},${at},${at},true,true,${at} - interval '1 minute',ARRAY['entity:geely'],'news','vehicle')`;
   }
   assert.equal((await topicPageCounts()).find((topic) => topic.slug === "geely")!.indexable, true);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE source_id = ${source}`;

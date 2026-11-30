@@ -2,7 +2,6 @@
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
 import type { CategoryKey, ChannelKey } from "./taxonomy.ts";
-import { isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
   /** Stable canonical source id (`sources.id`); optional for legacy/unbacked citations. */
@@ -313,107 +312,6 @@ export interface StoryDetail {
   mentions: MentionTarget[];
 }
 
-// Reports (daily / weekly / monthly)
-
-export type ReportKind = "daily" | "weekly" | "monthly";
-
-/** What each kind of report is called. */
-export const REPORT_NAMES: Record<ReportKind, string> = { daily: "日报", weekly: "周报", monthly: "月报" };
-
-/** An issue's date as Chinese readers write and search it: "10月17日", "10月12日—18日" (or "9月28日—10月4日"), "2026年10月". */
-export function reportDateLabel(kind: ReportKind, key: string): string {
-  if (kind === "daily") return monthDay(key);
-  if (kind === "monthly") return `${key.slice(0, 4)}年${Number(key.slice(5, 7))}月`;
-  const { start, end } = isoWeekRange(key)!;
-  return `${monthDay(start)}—${start.slice(5, 7) === end.slice(5, 7) ? `${Number(end.slice(8, 10))}日` : monthDay(end)}`;
-}
-
-export interface ReportCitation {
-  itemId: string | null;
-  title: string;
-  summary: string | null;
-  sourceId?: string | null;
-  sourceName: string;
-  sourceUrl: string;
-  sourceIconUrl: string | null;
-  sourceIconSrcSet?: string;
-  firstParty: boolean;
-  /** When the cited report was published, if it is still in the database. */
-  publishedAt: string | null;
-  /** False once the item was withdrawn; the citation then shows as removed. */
-  available: boolean;
-  /** A daily entry: other sources that reported the event by the issue's cutoff. */
-  otherSources?: number;
-  /** That event's page (publicId). */
-  storyId?: string;
-  /** A daily entry's other developments of the event, or reports of the launch merged into it: the first few it lists (titles only). */
-  related?: ReportCitation[];
-  /** A daily entry whose event an earlier daily covered: that issue's date. */
-  followUp?: string;
-}
-
-export interface ReportDetail {
-  kind: ReportKind;
-  key: string;
-  /** The issue's place among the existing issues of its kind, oldest first ("第 N 期"). */
-  issueNumber: number;
-  title: string;
-  generatedAt: string;
-  lead: { title: string; leadParagraph: string } | null;
-  /** The still-public item the front page leads with (its headline links there). */
-  leadItemId: string | null;
-  overview: string | null;
-  highlights: ReportCitation[];
-  /** As edited: daily categories, weekly and monthly themes. */
-  sections: Array<{ key?: string; label: string; summary: string | null; items: ReportCitation[] }>;
-  flashes: ReportCitation[];
-  /**
-   * Blocks a module adds to the issue (backend `modules.ts` reportBlocks), stored frozen with the edition:
-   * dates the reader has to act on, soonest first. `days` counts from the issue's own cutoff. The read
-   * layer gives every issue both of these; an issue with nothing to add gets empty arrays. Optional here
-   * because only a daily is asked: a weekly or monthly carries the engine's own sections and no blocks.
-   */
-  blocks?: Array<{ label: string; items: Array<{ title: string; what: string; on: string; days: number; url: string | null }> }>;
-  /** A block with nothing to say in an issue that has news: one honest line each, never an empty table (FR-02-05). */
-  silence?: string[];
-  /**
-   * The front page's picture: from the lead item (a daily's lead, a weekly or monthly's first highlight),
-   * else from another public report of that event. Captioned with the story when it is not the lead's own.
-   */
-  cover: { url: string; srcSet?: string; width: number | null; height: number | null; caption: string | null } | null;
-  metrics: Record<string, number>;
-  readingMinutes: number;
-  prev: string | null;
-  next: string | null;
-  /** The pages its paragraphs and summaries name (mentions.ts). */
-  mentions: MentionTarget[];
-}
-
-export interface ReportIndexEntry {
-  key: string;
-  issueNumber: number;
-  title: string | null;
-  count: number;
-  /** The issue came out with nothing to read (no cited entry and no flash); see ReportNavigationEntry.quiet. */
-  quiet: boolean;
-}
-
-export interface ReportIndexResponse {
-  kind: ReportKind;
-  items: ReportIndexEntry[];
-}
-
-/** The latest report page: its archive selector and the report in one request. */
-export interface ReportLatestPage {
-  index: ReportNavigationEntry[];
-  report: ReportDetail | null;
-}
-
-/** A report's archive selector, or one month of the daily archive. */
-export interface ReportNavigationResponse {
-  items: ReportNavigationEntry[];
-}
-
 /** Site-wide facts for the web shell: the changelog red-dot anchor. */
 export interface SiteMeta {
   changelogVersion: string;
@@ -480,19 +378,9 @@ export interface StoryFollowupsResponse { items: StoryFollowup[]; more: boolean 
 export interface ItemAvailability {
   status: "public" | "summary-only" | "unavailable";
   sourceName?: string;
-}
-
-/** An issue in the archive and the calendar, numbered in its whole series; closed daily months omit their titles. */
-export interface ReportNavigationEntry {
-  key: string;
-  issueNumber: number;
-  title?: string | null;
-  count?: number;
-  /**
-   * The issue came out with nothing to read (no cited entry and no flash), so the calendar draws its dot
-   * muted and the hover says why in the pack's words (REPORTS.quiet.note). Present only when true.
-   */
-  quiet?: boolean;
+  /** The current public title and summary in the requested language. */
+  title?: string;
+  summary?: string | null;
 }
 
 // Topics

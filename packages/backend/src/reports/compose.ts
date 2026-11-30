@@ -14,9 +14,9 @@ import { sql } from "../db.ts";
 import { logError } from "../lib/log-error.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
-import { shutdownSignal } from "../jobs/queue.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
 import { emit, moduleReportBlocks } from "../modules.ts";
-import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTION_ORDER, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
+import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
@@ -127,7 +127,7 @@ export async function composeDaily(date: string, reason?: string): Promise<{ key
   // but only when the issue carries news at all: a wholly quiet window already leads with that, in the pack's words.
   const silence = issue.main.length
     ? [
-        ...SECTION_ORDER.filter((label) => !sections.some((s) => s.label === label))
+        ...SECTIONS.map((s) => s.label).filter((label) => !sections.some((s) => s.label === label))
           .map((label) => windowSentence(REPORTS.emptyBlock.sentence, start, end).replace("{block}", label)),
         ...asked.map((b) => (b.items.length ? null : b.empty ?? REPORTS.emptyBlock.label)),
       ].filter((line): line is string => !!line)

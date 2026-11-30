@@ -25,6 +25,7 @@ export async function loader({ request }: { request: Request }) {
 
 export function meta() {
   return pageMeta({
+    locale: "zh",
     title: "标准解读",
     description: "推荐性国家标准、行业标准、团体标准与测评规程换版动态",
     path: "/standards",

@@ -1,7 +1,7 @@
 // The subscription module's reads and writes: one settings row per reader, the push ledger, the sweep's
 // queries, and the counts behind the page's favourite recommendation. The report text itself is read
 // through publication/ (facets) and the reports table, never rewritten here.
-import type { ReportKind } from "@aihot/contracts/site";
+import type { ReportKind } from "@aihot/contracts/reports";
 import type {
   DeliveryStatus, DeliveryView, FavoriteSuggestion, SubscriptionOptions, SubscriptionScope, SubscriptionView,
 } from "@aihot/contracts/subscriptions";
