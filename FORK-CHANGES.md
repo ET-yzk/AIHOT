@@ -9,6 +9,16 @@
 
 ---
 
+## 2026-12-01 · 本站先行修复：换刊物时报告页带走上一种刊物的归档状态
+
+| 项 | 内容 |
+|---|---|
+| 文件 | `apps/web/app/routes/report-latest.tsx`、`apps/web/tests/navigation-performance.test.ts` |
+| 改动 | `<ReportLayout key={kind} …>`：日报、周报、月报共用一个 route 模块，不按 kind 重挂载就会把上一种刊物的页面状态带过去；测试补一条「展开往期月份后切周报」的用例 |
+| 原问题 | 展开日报的一个往期月份（栏目里存了该月的标题列表）后点周报：两种刊物的往期分组 id 都是 `YYYY-MM`，同一 id 的栏目实例被 React 复用，周报拿日报的日期算 ISO 周号，`isoWeekRange` 返回 null，整页落到 ErrorBoundary 显示 500 |
+| 上游 | issue [#558](https://github.com/KKKKhazix/AIHOT/issues/558)、PR [#559](https://github.com/KKKKhazix/AIHOT/pull/559) |
+| rebase 口径 | `report-latest.tsx` 与上游逐字相同，整份取上游即可；`navigation-performance.test.ts` 本站已分叉（分类夹具、deep reading 改 Chromium 绕开本机 WebKit 崩溃），按取并集的既有做法收下上游的新用例、保留本站差异，不要整份取上游。本行在上游合入后删除 |
+
 ## 2026-11-30 · 第十次合并：上游 `b61982f`（英文版与 i18n 重构）
 
 上游 70 个提交、319 个文件（+13220/−5681），32 个冲突文件。合并策略不变：代码取上游结构 + 本站语义，
