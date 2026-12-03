@@ -17,4 +17,4 @@ for arg in "$@"; do
 done
 url=$( (set -a; . ./.env.local 2>/dev/null; printf '%s' "${DATABASE_URL:-}") )
 [ -n "$url" ] || { echo "DATABASE_URL not found in .env.local" >&2; exit 2; }
-URL="$url" DRY="$dry" node "$(dirname "$0")/clean-test-dbs.mjs"
+node "$(dirname "$0")/clean-test-dbs.mjs" "$url" "$dry"

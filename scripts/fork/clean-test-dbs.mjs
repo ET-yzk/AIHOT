@@ -1,8 +1,8 @@
 // Drops the copies tests/databases.ts makes (name_f<pid>_test). Run through clean-test-dbs.sh.
 import postgres from "postgres";
 
-const sql = postgres(process.env.URL, { max: Number(process.env.CONCURRENCY || 6), onnotice: () => {} });
-const dry = process.env.DRY === "1";
+const [url, dry] = [process.argv[2], process.argv[3] === "1"];
+const sql = postgres(url, { max: 6, onnotice: () => {} });
 const rows = await sql`SELECT datname FROM pg_database WHERE datname ~ '_f[0-9]+_(test|ci)$' ORDER BY datname`;
 console.log(`${dry ? "would drop" : "dropping"} ${rows.length} test databases`);
 if (dry) {
