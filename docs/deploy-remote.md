@@ -111,7 +111,8 @@ ssh -o BatchMode=yes -o ConnectTimeout=10 -p 18177 root@172.17.13.184 'echo AUTH
 LLM_BASE_URL=https://api.deepseek.com/v1
 LLM_API_KEY=your-api-key
 LLM_MODEL=deepseek-v4-flash-high
-LLM_REASONING_TOKENS=32000
+# 不限制 max_tokens（推理模型的额度交给提供方；开了它 LLM_REASONING_TOKENS 就不起作用）
+LLM_UNLIMITED_MAX_TOKENS=true
 # 兜底模型 qwen3.6-pro-think 跟主模型走同一个网关（LLM_*），不用另配密钥；预设见 site/models.ts
 ```
 

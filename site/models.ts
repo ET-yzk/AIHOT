@@ -27,9 +27,10 @@ export const PRESETS: Record<string, ModelPreset> = {
   "deepseek-flash-think": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY", reasoningTokens: 4000, jsonMode: true,
   },
-  // 线上主模型：.env 里 LLM_MODEL=deepseek-v4-flash-high 走 caret 网关；推理模型要给默认
-  // 模型留推理额度（LLM_REASONING_TOKENS，见 docs/deploy-remote.md）。这里保留具名预设，
-  // 后台“模型与评测”页可以按名选用；地址和密钥仍取 LLM_*，不新增环境变量。
+  // 线上主模型：.env 里 LLM_MODEL=deepseek-v4-flash-high 走 caret 网关。本站线上开
+  // LLM_UNLIMITED_MAX_TOKENS=true（额度交给提供方，见 docs/deploy-remote.md），因此这里的
+  // reasoningTokens 只在换回限额模式时起作用。保留具名预设，后台“模型与评测”页可按名选用；
+  // 地址和密钥仍取 LLM_*，不新增环境变量。
   "deepseek-v4-flash-high": {
     service: "deepseek", model: "deepseek-v4-flash-high", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
     reasoningTokens: 32000, jsonMode: true,
