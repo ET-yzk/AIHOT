@@ -27,17 +27,12 @@ export const PRESETS: Record<string, ModelPreset> = {
   "deepseek-flash-think": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY", reasoningTokens: 4000, jsonMode: true,
   },
-  // 同一个内部网关上的备用模型（内测服务，网关并发上限 20）。service 复用 deepseek 桶，
-  // 沿用它的预算与熔断；地址和密钥仍取 LLM_*，不新增环境变量。fallbackFor 把每一步的
-  // default 主模型都指向它，chatJson 只在主模型 outage 或结果 unknown 时切换。
+  // 线上主模型：.env 里 LLM_MODEL=deepseek-v4-flash-high 走 caret 网关；推理模型要给默认
+  // 模型留推理额度（LLM_REASONING_TOKENS，见 docs/deploy-remote.md）。这里保留具名预设，
+  // 后台“模型与评测”页可以按名选用；地址和密钥仍取 LLM_*，不新增环境变量。
   "deepseek-v4-flash-high": {
     service: "deepseek", model: "deepseek-v4-flash-high", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
     reasoningTokens: 32000, jsonMode: true,
-    fallbackFor: {
-      prefilter: "default", score: "default", understand: "default", summarize: "default", wording: "default",
-      structure: "default", group: "default", groupReview: "default", digest: "default", report: "default",
-      translate: "default", feedback: "default",
-    },
   },
   "qwen3.7-flash": {
     service: "dashscope", model: "qwen3.7-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",
@@ -46,6 +41,18 @@ export const PRESETS: Record<string, ModelPreset> = {
   "qwen3.8-flash": {
     service: "dashscope", model: "qwen3.8-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",
     extra: { enable_thinking: false }, jsonMode: true,
+  },
+  // 兜底模型：跟主模型同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
+  // service 复用 deepseek 桶，沿用它的预算与熔断。fallbackFor 把每一步的 default 主模型
+  // 都指向它，chatJson 只在主模型 outage 或结果 unknown 时切换。
+  "qwen3.6-pro-think": {
+    service: "deepseek", model: "qwen3.6-pro-think", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    reasoningTokens: 4000, jsonMode: true,
+    fallbackFor: {
+      prefilter: "default", score: "default", understand: "default", summarize: "default", wording: "default",
+      structure: "default", group: "default", groupReview: "default", digest: "default", report: "default",
+      translate: "default", feedback: "default",
+    },
   },
   "mimo-v2.6-flash": {
     service: "mimo", model: "mimo-v2.6-flash", baseUrlEnv: "XIAOMI_MIMO_BASE_URL", apiKeyEnv: "XIAOMI_MIMO_API_KEY",

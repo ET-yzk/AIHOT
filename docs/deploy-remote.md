@@ -110,7 +110,9 @@ ssh -o BatchMode=yes -o ConnectTimeout=10 -p 18177 root@172.17.13.184 'echo AUTH
 ```bash
 LLM_BASE_URL=https://api.deepseek.com/v1
 LLM_API_KEY=your-api-key
-LLM_MODEL=deepseek-flash
+LLM_MODEL=deepseek-v4-flash-high
+LLM_REASONING_TOKENS=32000
+# 兜底模型 qwen3.6-pro-think 跟主模型走同一个网关（LLM_*），不用另配密钥；预设见 site/models.ts
 ```
 
 2. 修改开关：
