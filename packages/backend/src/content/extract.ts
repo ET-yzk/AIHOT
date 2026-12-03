@@ -6,7 +6,7 @@ import { guardedFetch, languageHeaders } from "../lib/http-fetch.ts";
 import { assertPageContent, UnavailablePageError } from "../lib/page-content.ts";
 import { escapeXml, stripTags } from "../lib/text.ts";
 import { isVideoPageUrl } from "../lib/video-url.ts";
-import { jinaRead } from "../providers/jina.ts";
+import { jinaConfigured, jinaRead } from "../providers/jina.ts";
 import { getArticle } from "../providers/socialdata.ts";
 import type { SourceRow } from "../sources/types.ts";
 import { onlyXArticleLink, xArticleText } from "../sources/x.ts";
@@ -57,7 +57,9 @@ export async function extractFromUrl(url: string, subject: string, rules: PageRu
   }
   // Outside the page's read: a failure of the store while checking the cover is no unreadable page.
   if (read) return { ...read.body, cover: await articleCover(read.body.cover ?? null, url, read.pageUrl, opts.sourceId) };
-  if (opts.paidFallback === false) return null;
+  // Jina is paid, and its key is what turns it on (deploy.md): without one an unreadable page has no
+  // body, rather than a read that throws and fails the article.
+  if (opts.paidFallback === false || !jinaConfigured()) return null;
   // A full budget window is not the page's verdict. Let the refusal reach the worker, which retries
   // on the provider's own timing without spending the article's attempts — the same rule collection
   // applies to a source that merely has nowhere to fetch from.

@@ -9,6 +9,23 @@
 
 ---
 
+## 2026-12-03 · 第十一次合并：上游 `b86cd84`（正文署名清理、条件列表请求、原始日历日期）
+
+上游 25 个提交，合并约 53 个文件（+2295/−312），4 个冲突文件。基线 `pre-sync-20261203-dev`：
+全量 1289 测试仅 1 红（`tests/backup.test.ts`）。冲突决策：
+
+| 编号 | 冲突 | 取谁 | 理由 |
+|---|---|---|---|
+| D1 | `packages/backend/src/content/extract.ts` | 上游结构 + 本站语义 | 收上游 `jinaConfigured()` 检查（无 Jina key 的不可读页面没有正文，而不是抛错）；保留本站预算语义：`BudgetExceededError` 抛给 worker 按 provider 节奏重试，不当「页面不可读」吞掉（不引入该 import，catch 只吞 `UnavailablePageError`） |
+| D2 | `packages/backend/src/events/group.ts` | 上游注释 + 本站 import | `events.group-signal` 并发队列已随 `queue.ts` 并入，注释取上游；模型调用全走本站 `modelRoute`，上游新写法 `modelFor` 在合并后的文件里无使用，不引入 |
+| D3 | `packages/backend/src/sources/json-list.ts` | 取并集 | 上游 `fetchConditionalListing`/`ListingRead`/`ListingValidator`（条件列表请求）与本站 `stripInlineTags`（标题内联标签清理）都在使用 |
+| D4 | `tests/page-metadata.standalone.test.ts` | 本站夹具 + 上游字段 | 分类夹具保留本站 `regulation`；补上游新契约字段 `publishedDay: null`（原始日历日期） |
+| D5 | `packages/backend/src/publication/search-index.ts`（自动合并，typecheck 抓出） | 本站适配 | 上游 `PUBLIC_CATEGORY_MAP` 写死 AI 示例站的 6 个公开分类，改用 `contracts/taxonomy` 已有的 `PUBLIC_API_CATEGORY_KEYS` 派生，随行业包走 |
+
+验证（2026-12-03，WSL）：`npm run typecheck` 0 错；`test:standalone` 313（**309 过 / 0 红**，4 跳）；
+`test:web` 92（**90 过 / 0 红**，2 跳）；全量 1300（**1273 过 / 0 红**），与基线比无新红，
+并修好基线唯一的 `tests/backup.test.ts` 红。
+
 ## 2026-12-01 · 本站先行修复：换刊物时报告页带走上一种刊物的归档状态
 
 | 项 | 内容 |
