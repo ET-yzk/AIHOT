@@ -274,7 +274,7 @@ export default function SourceTablePage() {
                     })}
                   </div>
                   {key === "vehicle" && (
-                    <p className="mt-1 text-ui-caption-sm text-ink-4">乘用车和商用车都包含「两者兼有」。</p>
+                    <p className="mt-1 text-ui-caption text-ink-4">乘用车和商用车都包含「两者兼有」。</p>
                   )}
                 </fieldset>
               );
