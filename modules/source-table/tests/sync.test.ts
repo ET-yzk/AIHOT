@@ -129,14 +129,46 @@ test("only the last five runs are kept", async () => {
   assert.equal(watermark.runs.length, 5);
 });
 
-test("the vehicle class filters the list and shows up as a facet", async () => {
-  await importSnapshot(fixture());
-  const result = await listRows({ vehicleClass: ["乘用车"] });
-  assert.equal(result.total, 1);
-  assert.equal(result.items[0]!.slug, "gb-t-41797-2022");
-  assert.deepEqual(result.facets.vehicleClass, [{ value: "乘用车", count: 1 }]);
+test("乘用车/商用车筛选带上「两者兼有」，「两者兼有」不是独立筛选项", async () => {
+  const rows: Array<[string, string, string]> = [
+    ["v1", "V-1", "乘用车"],
+    ["v2", "V-2", "商用车"],
+    ["v3", "V-3", "两者兼有"],
+    ["v4", "V-4", "未明确"],
+    ["v5", "V-5", ""],
+  ];
+  await importSnapshot(
+    rows.map(([id, code, vehicleClass]) =>
+      record(`${T}-${id}`, {
+        法规编号: code,
+        法规全称: richText(`${vehicleClass || "未回填"}法规`),
+        车型分类: vehicleClass || null,
+      }),
+    ),
+  );
 
-  const detail = await loadRow("gb-t-41797-2022");
-  assert.equal(detail?.fields.find((field) => field.label === "车型分类")?.value, "乘用车");
+  const passenger = await listRows({ vehicleClass: ["乘用车"] });
+  assert.equal(passenger.total, 2);
+  assert.deepEqual(passenger.items.map((item) => item.code), ["V-1", "V-3"]);
+
+  const commercial = await listRows({ vehicleClass: ["商用车"] });
+  assert.equal(commercial.total, 2);
+  assert.deepEqual(commercial.items.map((item) => item.code), ["V-2", "V-3"]);
+
+  const unspecified = await listRows({ vehicleClass: ["未明确"] });
+  assert.equal(unspecified.total, 1);
+  assert.equal(unspecified.items[0]!.code, "V-4");
+
+  // 两组一起选是并集；未回填（null）不落进「未明确」。
+  const both = await listRows({ vehicleClass: ["乘用车", "商用车"] });
+  assert.equal(both.total, 3);
+  assert.deepEqual(both.facets.vehicleClass, [
+    { value: "乘用车", count: 2 },
+    { value: "商用车", count: 2 },
+    { value: "未明确", count: 1 },
+  ]);
+
+  const detail = await loadRow("v-3");
+  assert.equal(detail?.fields.find((field) => field.label === "车型分类")?.value, "两者兼有");
   assert.equal(detail?.extra.some((field) => field.label === "车型分类"), false);
 });

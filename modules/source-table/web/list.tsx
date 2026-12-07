@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLoaderData, useNavigate, useSearchParams } from "react-router";
-import { IconCheck, IconChevronDown } from "../../../apps/web/app/components/icons";
+import { IconCheck, IconChevronDown, IconSearch } from "../../../apps/web/app/components/icons";
 import type { Screen } from "../../../apps/web/app/components/shell/screens";
 import { EmptyState } from "../../../apps/web/app/components/ui/Page";
 import { cachedPage, loadOr404, pageHeaders } from "../../../apps/web/app/lib/api.server";
@@ -233,13 +233,24 @@ export default function SourceTablePage() {
       </div>
 
       <form method="get" action="/sources" className="mt-4 flex flex-wrap items-center gap-2">
-        <input
-          type="search"
-          name="q"
-          defaultValue={q}
-          placeholder="搜索法规编号、名称、发布机构…"
-          className={`${CONTROL} min-w-[220px] flex-1 text-ui-label-lg text-ink placeholder:text-ink-4`}
-        />
+        <div className="flex min-w-[220px] flex-1 items-center gap-2">
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            placeholder="搜索法规编号、名称、发布机构…"
+            enterKeyHint="search"
+            autoComplete="off"
+            className={`${CONTROL} min-w-0 flex-1 text-ui-label-lg text-ink placeholder:text-ink-4`}
+          />
+          <button
+            type="submit"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-ui-label text-accent-contrast transition-colors hover:bg-accent-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <IconSearch size={16} />
+            搜索
+          </button>
+        </div>
         <details ref={filters} className="relative">
           <summary className={`${CONTROL} inline-flex cursor-pointer list-none items-center gap-1.5 select-none`}>
             筛选{active.length > 0 ? <span className="rounded-full bg-accent px-1.5 text-ui-caption-sm text-accent-contrast">{active.length}</span> : null}
@@ -274,9 +285,6 @@ export default function SourceTablePage() {
         <input type="hidden" name="sort" value={sort} />
         <SortMenu sort={sort} />
         {searchParams.get("size") && <input type="hidden" name="size" value={searchParams.get("size") as string} />}
-        <noscript>
-          <button type="submit" className="h-9 rounded-full border border-line-strong px-3 text-ui-label text-ink-2">应用</button>
-        </noscript>
       </form>
 
       {active.length > 0 && (

@@ -141,6 +141,18 @@ export function normalisePage(page: number | undefined, pageSize: number | undef
   return { page: p, pageSize: size };
 }
 
+/**
+ * 飞书存的是「乘用车 / 商用车 / 两者兼有 / 未明确」；筛选只给「乘用车 / 商用车 / 未明确」。
+ * 点乘用车或商用车时都要带上「两者兼有」；两者兼有不是独立筛选项，详情页仍显示原值。
+ */
+const VEHICLE_FILTERS = ["乘用车", "商用车", "未明确"] as const;
+
+export function vehicleClassesFor(values: string[]): string[] {
+  const expanded = values.flatMap((value) =>
+    value === "乘用车" ? ["乘用车", "两者兼有"] : value === "商用车" ? ["商用车", "两者兼有"] : [value],
+  );
+  return [...new Set(expanded)];
+}
 
 export async function listRows(query: ListQuery): Promise<ListResult> {
   const { page, pageSize } = normalisePage(query.page, query.pageSize);
@@ -153,7 +165,7 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   if (like) parts.push(sql`(code ILIKE ${like} OR title ILIKE ${like} OR summary ILIKE ${like} OR publish_org ILIKE ${like})`);
   if (query.region?.length) parts.push(sql`region = ANY(${query.region})`);
   if (query.lifecycle?.length) parts.push(sql`lifecycle = ANY(${query.lifecycle})`);
-  if (query.vehicleClass?.length) parts.push(sql`vehicle_class = ANY(${query.vehicleClass})`);
+  if (query.vehicleClass?.length) parts.push(sql`vehicle_class = ANY(${vehicleClassesFor(query.vehicleClass)})`);
   if (query.businessCategory?.length) parts.push(sql`business_categories && ${query.businessCategory}`);
   if (query.certType?.length) parts.push(sql`cert_type = ANY(${query.certType})`);
   if (query.archived?.length) parts.push(sql`archived_state = ANY(${query.archived})`);
@@ -193,11 +205,24 @@ async function facet(column: Fragment): Promise<FacetValue[]> {
   return rows.filter((r) => r.value !== null && r.value !== "").map((r) => ({ value: r.value as string, count: r.count }));
 }
 
+/**
+ * 「两者兼有」同时计入乘用车和商用车，所以两个计数会重叠；它本身不作为筛选项。
+ * 计数只用于排序，界面不显示；没有数据的选项照旧不出现。
+ */
+async function vehicleFacet(): Promise<FacetValue[]> {
+  const counts = new Map((await facet(sql`vehicle_class`)).map((row) => [row.value, row.count]));
+  const both = counts.get("两者兼有") ?? 0;
+  return VEHICLE_FILTERS.flatMap((value) => {
+    const count = (counts.get(value) ?? 0) + (value === "未明确" ? 0 : both);
+    return count > 0 ? [{ value, count }] : [];
+  });
+}
+
 export async function facets(): Promise<Facets> {
   const [region, lifecycle, vehicleClass, certType, businessCategory, archived, subscription] = await Promise.all([
     facet(sql`region`),
     facet(sql`lifecycle`),
-    facet(sql`vehicle_class`),
+    vehicleFacet(),
     facet(sql`cert_type`),
     facet(sql`unnest(business_categories)`),
     facet(sql`archived_state`),
