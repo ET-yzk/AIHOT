@@ -15,6 +15,11 @@ import { fileURLToPath } from "node:url";
 import { isMainThread } from "node:worker_threads";
 import postgres from "postgres";
 
+// This fork runs the database suite in WSL: Windows lacks pg_dump, sh, openssl and symlink/chmod.
+if (process.platform === "win32") {
+  throw new Error("Database tests run in WSL: from Git Bash run `bash test-local.sh`. See docs/fork/testing.md.");
+}
+
 const template = new URL(process.env.DATABASE_URL!);
 const name = decodeURIComponent(template.pathname.slice(1));
 const suffix = name.slice(name.lastIndexOf("_") + 1);

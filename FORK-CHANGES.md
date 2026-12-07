@@ -106,8 +106,8 @@
 
 ## 本地测试（WSL）
 
-开发在 Windows，跑测试时同步进 WSL：`bash scripts/fork/wsl-test.sh`（同步 → build → typecheck → 整包），
-`--standalone`、`--web`、单个文件同理；镜像在 `~/project/AIHOT`，细节见 `docs/fork/sync-playbook.md` §7。
+开发在 Windows，跑测试时同步进 WSL：`bash test-local.sh`（内部走 `scripts/fork/wsl-test.sh`，同步 → build → typecheck → 整包），
+`--standalone`、`--web`、单个文件同理；镜像在 `~/project/AIHOT`，入口和排错见 `docs/fork/testing.md`，细节见 `docs/fork/sync-playbook.md` §7。
 
 2026-11-27 的基线：`typecheck` 0；整包 **1242/1244，0 红**（209 秒，跑完自动清副本）；`test:standalone` 295/295；
 `test:web` 83/83；`tests/backup.test.ts` 15/15。以前记在 Windows 上的必红项（SIGTERM 收不到、

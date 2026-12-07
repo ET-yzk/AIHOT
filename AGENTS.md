@@ -21,6 +21,7 @@
   npm run build -w @aihot/web && npm run test:web
   node scripts/smoke.ts --base http://localhost:3000             # 站点跑起来以后
   ```
+- 本 fork 的完整测试在 WSL 里跑：在 Git Bash 执行 `bash test-local.sh`。Windows 上只跑 `npm run typecheck`、web build 和 `npm run test:web`；直接 `npm test` 会被 `tests/databases.ts` 拦下并指向这里。见 `docs/fork/testing.md`。
 - `tests/` 里部分测试用的是示例行业的分类、标签和公司，改了 `industry/taxonomy.ts` 后把这些例子换成新行业的对应项。
 
 ## 要守住的规则

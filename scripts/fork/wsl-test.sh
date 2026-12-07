@@ -7,6 +7,7 @@
 #   bash scripts/fork/wsl-test.sh --standalone       # the in-process tests (no database harness)
 #   bash scripts/fork/wsl-test.sh --web              # the web app's Playwright tests
 #   bash scripts/fork/wsl-test.sh --cmd "npm test"   # anything else
+# Entry point and troubleshooting: docs/fork/testing.md.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 
