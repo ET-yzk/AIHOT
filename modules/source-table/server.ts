@@ -32,6 +32,7 @@ export function queryOf(request: FastifyRequest): ListQuery {
     q: one(q.q)?.slice(0, 120),
     region: values(q.region),
     lifecycle: values(q.lifecycle),
+    vehicleClass: values(q.vehicle),
     businessCategory: values(q.business ?? q.category),
     certType: values(q.cert),
     archived: values(q.archived),

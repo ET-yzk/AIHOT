@@ -37,7 +37,7 @@ export interface FacetValue {
   count: number;
 }
 
-export type Facets = Record<"region" | "lifecycle" | "certType" | "businessCategory" | "archived" | "subscription", FacetValue[]>;
+export type Facets = Record<"region" | "lifecycle" | "vehicleClass" | "certType" | "businessCategory" | "archived" | "subscription", FacetValue[]>;
 
 export interface SourceTableSync {
   status: SourceTableSyncStatus;
@@ -61,6 +61,7 @@ export interface ListQuery {
   q?: string;
   region?: string[];
   lifecycle?: string[];
+  vehicleClass?: string[];
   businessCategory?: string[];
   certType?: string[];
   archived?: string[];
@@ -152,6 +153,7 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   if (like) parts.push(sql`(code ILIKE ${like} OR title ILIKE ${like} OR summary ILIKE ${like} OR publish_org ILIKE ${like})`);
   if (query.region?.length) parts.push(sql`region = ANY(${query.region})`);
   if (query.lifecycle?.length) parts.push(sql`lifecycle = ANY(${query.lifecycle})`);
+  if (query.vehicleClass?.length) parts.push(sql`vehicle_class = ANY(${query.vehicleClass})`);
   if (query.businessCategory?.length) parts.push(sql`business_categories && ${query.businessCategory}`);
   if (query.certType?.length) parts.push(sql`cert_type = ANY(${query.certType})`);
   if (query.archived?.length) parts.push(sql`archived_state = ANY(${query.archived})`);
@@ -192,15 +194,16 @@ async function facet(column: Fragment): Promise<FacetValue[]> {
 }
 
 export async function facets(): Promise<Facets> {
-  const [region, lifecycle, certType, businessCategory, archived, subscription] = await Promise.all([
+  const [region, lifecycle, vehicleClass, certType, businessCategory, archived, subscription] = await Promise.all([
     facet(sql`region`),
     facet(sql`lifecycle`),
+    facet(sql`vehicle_class`),
     facet(sql`cert_type`),
     facet(sql`unnest(business_categories)`),
     facet(sql`archived_state`),
     facet(sql`subscription_state`),
   ]);
-  return { region, lifecycle, certType, businessCategory, archived, subscription };
+  return { region, lifecycle, vehicleClass, certType, businessCategory, archived, subscription };
 }
 
 export async function syncForPage(): Promise<SourceTableSync> {
@@ -233,6 +236,7 @@ interface DetailRow extends Row {
   origin_url: string | null;
   apply_countries: string[];
   vehicle_types: string | null;
+  vehicle_class: string | null;
   revised_on: string | null;
   comment_deadline: string | null;
   report_deadline: string | null;
@@ -253,7 +257,7 @@ interface DetailRow extends Row {
 
 const KNOWN_LABELS = new Set([
   "法规编号", "法规全称", "地区", "生命周期阶段", "业务分类", "产品功能", "法规认证类型", "发布机构",
-  "适用国家", "适用车型", "发布日期", "修订日期", "实施日期", "征求意见截止日期", "报批稿截止日期",
+  "适用国家", "适用车型", "车型分类", "发布日期", "修订日期", "实施日期", "征求意见截止日期", "报批稿截止日期",
   "原文链接", "原文入库", "原文获取方式", "印证状态", "印证策略", "订阅状态", "解读状态", "认领人",
   "核心摘要", "影响评估", "信源T1-官方", "信源T2-行业", "信源T3-资讯", "上次检查日期", "创建时间", "更新时间",
 ]);
@@ -275,6 +279,7 @@ function detailFields(row: DetailRow): SourceTableField[] {
     { key: "region", label: "地区", group: "范围", value: row.region },
     { key: "applyCountries", label: "适用国家", group: "范围", value: row.apply_countries },
     { key: "vehicleTypes", label: "适用车型", group: "范围", value: row.vehicle_types },
+    { key: "vehicleClass", label: "车型分类", group: "范围", value: row.vehicle_class },
     { key: "certType", label: "法规认证类型", group: "范围", value: row.cert_type },
     { key: "publishOrg", label: "发布机构", group: "范围", value: row.publish_org },
     { key: "businessCategories", label: "业务分类", group: "分类", value: row.business_categories },

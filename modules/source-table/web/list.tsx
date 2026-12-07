@@ -14,6 +14,7 @@ export { pageHeaders as headers };
 const FILTERS: Array<{ key: string; label: string; facet: keyof Facets }> = [
   { key: "region", label: "地区", facet: "region" },
   { key: "lifecycle", label: "生命周期", facet: "lifecycle" },
+  { key: "vehicle", label: "车型分类", facet: "vehicleClass" },
   { key: "business", label: "业务分类", facet: "businessCategory" },
   { key: "cert", label: "认证类型", facet: "certType" },
   { key: "archived", label: "原文入库", facet: "archived" },
@@ -54,7 +55,7 @@ export function meta() {
   return pageMeta({
     locale: "zh",
     title: "法规信源",
-    description: "车载法规与测评规程台账：按生命周期、地区与业务分类查全部法规，含实施日期、影响评估与官方原文。",
+    description: "车载法规与测评规程台账：按生命周期、地区、车型分类与业务分类查全部法规，含实施日期、影响评估与官方原文。",
     path: "/sources",
   });
 }

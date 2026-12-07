@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
+import { listRows, loadRow } from "../read.ts";
 import { importSnapshot, mapRecord, mapRecords, readWatermark, slugFor } from "../sync.ts";
 
 const T = "st-test";
@@ -26,6 +27,7 @@ function fixture(): Array<{ record_id: string; fields: Record<string, unknown> }
       发布机构: richText("全国汽标委"),
       适用国家: ["中国"],
       适用车型: richText("乘用车"),
+      车型分类: "乘用车",
       发布日期: 1644508800000,
       实施日期: 1682899200000,
       修订日期: null,
@@ -71,6 +73,7 @@ test("maps Feishu's shapes onto the columns the pages read", () => {
   assert.equal(row!.slug, "gb-t-41797-2022");
   assert.equal(row!.title, "驾驶员注意力监测系统性能要求及试验方法");
   assert.deepEqual(row!.businessCategories, ["DMS", "ADAS"]);
+  assert.equal(row!.vehicleClass, "乘用车");
   assert.equal(row!.publishedOn, "2022-02-11");
   assert.equal(row!.effectiveOn, "2023-05-01");
   assert.equal(row!.revisedOn, null);
@@ -84,6 +87,8 @@ test("a record without a code falls back to the record id, and a Markdown link i
   const [, row] = mapRecords(fixture());
   assert.equal(row!.slug, `reg-${T}-b`);
   assert.equal(row!.originUrl, "https://example.test/b");
+  // 车型分类在飞书是必填，但历史行可能还没回填：缺字段照常入库为 null，不丢行。
+  assert.equal(row!.vehicleClass, null);
 });
 
 test("two records with the same code get distinct slugs", () => {
@@ -122,4 +127,16 @@ test("only the last five runs are kept", async () => {
   for (let i = 0; i < 5; i++) await importSnapshot(fixture());
   const watermark = await readWatermark();
   assert.equal(watermark.runs.length, 5);
+});
+
+test("the vehicle class filters the list and shows up as a facet", async () => {
+  await importSnapshot(fixture());
+  const result = await listRows({ vehicleClass: ["乘用车"] });
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0]!.slug, "gb-t-41797-2022");
+  assert.deepEqual(result.facets.vehicleClass, [{ value: "乘用车", count: 1 }]);
+
+  const detail = await loadRow("gb-t-41797-2022");
+  assert.equal(detail?.fields.find((field) => field.label === "车型分类")?.value, "乘用车");
+  assert.equal(detail?.extra.some((field) => field.label === "车型分类"), false);
 });

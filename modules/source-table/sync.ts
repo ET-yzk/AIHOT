@@ -50,6 +50,7 @@ export interface SourceTableRow {
   publishOrg: string | null;
   applyCountries: string[];
   vehicleTypes: string | null;
+  vehicleClass: string | null;
   publishedOn: string | null;
   revisedOn: string | null;
   effectiveOn: string | null;
@@ -280,6 +281,7 @@ export function mapRecord(record: FeishuRecord, taken = new Set<string>()): Sour
     publishOrg: textOf(f["发布机构"]),
     applyCountries: listOf(f["适用国家"]),
     vehicleTypes: textOf(f["适用车型"]),
+    vehicleClass: selectOf(f["车型分类"]),
     publishedOn: dayOf(f["发布日期"]),
     revisedOn: dayOf(f["修订日期"]),
     effectiveOn: dayOf(f["实施日期"]),
@@ -320,7 +322,7 @@ interface RowDiff {
 
 const COLUMNS = [
   "record_id", "slug", "code", "title", "region", "lifecycle", "business_categories", "product_functions",
-  "cert_type", "publish_org", "apply_countries", "vehicle_types", "published_on", "revised_on", "effective_on",
+  "cert_type", "publish_org", "apply_countries", "vehicle_types", "vehicle_class", "published_on", "revised_on", "effective_on",
   "comment_deadline", "report_deadline", "origin_url", "archived_state", "origin_mode", "corroboration",
   "corroboration_policy", "subscription_state", "interpretation_state", "owners", "summary", "impact",
   "source_t1", "source_t2", "source_t3", "checked_on", "created_on", "updated_on", "raw",
@@ -344,7 +346,7 @@ export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
         VALUES (
           ${row.recordId}, ${row.slug}, ${row.code}, ${row.title}, ${row.region}, ${row.lifecycle},
           ${row.businessCategories}, ${row.productFunctions}, ${row.certType}, ${row.publishOrg},
-          ${row.applyCountries}, ${row.vehicleTypes}, ${row.publishedOn}, ${row.revisedOn}, ${row.effectiveOn},
+          ${row.applyCountries}, ${row.vehicleTypes}, ${row.vehicleClass}, ${row.publishedOn}, ${row.revisedOn}, ${row.effectiveOn},
           ${row.commentDeadline}, ${row.reportDeadline}, ${row.originUrl}, ${row.archivedState}, ${row.originMode},
           ${row.corroboration}, ${row.corroborationPolicy}, ${row.subscriptionState}, ${row.interpretationState},
           ${row.owners}, ${row.summary}, ${row.impact}, ${row.sourceT1}, ${row.sourceT2}, ${row.sourceT3},
