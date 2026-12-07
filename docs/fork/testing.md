@@ -31,7 +31,7 @@ bash test-local.sh --web              # 构建 + Playwright
 Database tests run in WSL: from Git Bash run `bash test-local.sh`. See docs/fork/testing.md.
 ```
 
-这样不会再把环境红当成代码红。`npm run test:standalone` 和 `npm run test:web` 不经过这个守卫，可以在 Windows 上跑。
+这样不会再把环境红当成代码红。`npm run test:web` 不经过这个守卫，可以在 Windows 上跑。`npm run test:standalone` 也不经过它，但其中 `tests/outbound-protocol.standalone.test.ts` 要调用 `openssl`；Windows 上缺这个命令时会红，所以完整跑还是用 `bash test-local.sh --standalone`。
 
 ## 前置条件
 
