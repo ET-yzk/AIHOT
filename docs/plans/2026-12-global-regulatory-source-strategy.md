@@ -409,40 +409,35 @@ interface SourceCollector {
 - AIHOT 应保存原始发布机构、原始页面 URL、RSSHub feed URL、采集时间和原始条目元数据；最终法律状态仍须回到官方文件/元数据核验。
 - 订阅平台分支不直接访问 RSSHub；它只消费 AIHOT 规范化后的资讯和 RegulationEvent。
 
-### C.2 当前仓库初步检查结果与限制
+### C.2 本轮仓库检查结果与限制
 
-已通过 GitHub 仓库读取 `ET-yzk/RSSHub` 的 `README.md` 和 `package.json`：
+本轮已检查 ET-yzk/RSSHub 仓库、上游比较、工作流和主要法规相关路由：
 
-- README 表明该仓库是 RSSHub 项目代码，文档与上游 RSSHub 项目保持关联。
-- package 元数据中的包名为 `rsshub`，版本字段为 `1.0.0`，仓库元数据指向上游 `DIYgod/RSSHub`。该版本字段不能单独证明当前部署实例对应的上游 commit 或构建版本。
-- 本次仓库检索尚未验证到专门针对汽车法规机构的自定义路由，也未确认自动同步上游的 workflow。
-- GitHub 仓库可读不代表 Vercel 实例运行正常；部署 URL 的实时状态、当前构建 commit、环境变量、访问控制、缓存配置和已部署路由清单仍需通过实例健康检查或部署设置核实。
+- ET-yzk/RSSHub 是 DIYgod/RSSHub 的 Fork，默认分支为 master。
+- 当前 Fork HEAD 为 f4e6c4d149f0dcebdec4ee7b2d881e58abd88f79，与上游 DIYgod/RSSHub:master 比较为 identical；本轮检查时不存在落后或本地超前提交。
+- .github/workflows/sync-fork.yml 已存在且 GitHub Actions 状态为 active；工作流每日定时运行，并支持 workflow_dispatch。它优先使用 SYNC_TOKEN，否则回退到 GITHUB_TOKEN。未读取仓库 Secret，故不能确认 SYNC_TOKEN 是否已配置；缺少该 Secret 时，普通同步可用默认令牌，但上游若更新 .github/workflows/ 下文件，可能因权限不足而失败。
+- 仓库沿用上游 vercel.json 与 vercel-build 构建配置，没有发现为 AIHOT 专门添加的 Vercel 部署配置。
+- 当前可识别的汽车/交通相关路由包括汽车召回网 /qiche365/recall/:channel、工信部政策文件 /gov/miit/zcwj、工信部文件公示 /gov/miit/wjgs、交通运输部栏目 /gov/mot/:category。另有 CAAC 公众留言等交通领域信息路由。
+- 对路由目录按 NHTSA、EUR-Lex、UNECE、Federal Register、MLIT、MOLIT 等机构/关键词检索，未发现对应的专用法规路由；当前 Fork 与上游一致，也没有独立于上游的汽车法规自定义路由。
 
-因此实施前必须补做：确认 fork 的 upstream/base commit、部署 commit 与分支、上游同步方式、实际可用路由清单，以及 Vercel 实例是否启用 Access Key/其他访问控制。不得把未知状态写成已验证能力。
+部署实例 https://rss-hub-kappa-ebon.vercel.app/ 的根路径和候选 Feed 路径在本轮检查环境中无法完成 DNS/HTTP 访问，因此不能据此判断实例在线或离线，也不能确认 Vercel 实际部署的 commit、环境变量、Access Key、缓存配置和 Feed 响应。需要从可正常访问的网络或 Vercel 项目部署记录补验。
 
-### C.3 AIHOT 的 RSSHub Adapter
+结论：Fork 的上游同步链路和代码版本目前正常；主要缺口不是 RSSHub 核心配置，而是实例运行状态尚未完成外部验证，以及 RSSHub 现有汽车法规路由覆盖范围不足。
 
-扩展 `CollectorType`，建议增加 `rsshub`；同时保留 `rss`/`atom` 原生 Feed 采集能力。RSSHub 是 Feed 的提供端，AIHOT 仍使用统一 Feed Collector 解析 RSS/Atom。
+### C.3 复用 AIHOT 现有 RSS Collector
 
-建议配置字段：
+检查 AIHOT 当前 main 分支后，确认已有通用 RSS/Atom/RDF 采集能力，不需要为 RSSHub 新增独立的 collectorType: rsshub 或新的 SourceRow.kind：
 
-```ts
-type CollectorType =
-  | "rss" | "atom" | "rest_api" | "web_list"
-  | "document_repository" | "rsshub";
+- SourceRow.kind 已支持 rss。
+- config-keys.ts 已允许 RSS 信源使用 feedUrl、summaryIsBody、分类过滤、发布日期时区等字段，并会拒绝未知配置键。
+- sources/rss.ts 已解析 RSS 2.0、Atom 和 RDF，保留 GUID/Atom ID、原始链接、作者、发布日期、摘要与媒体，并使用条件请求验证器处理未修改的 Feed。
+- 因此 RSSHub 的输出只需登记为普通 RSS 来源，最小配置是 kind=rss 且 config.feedUrl 指向已验证的 RSSHub Feed URL。路由未实际验证前，不要将占位 URL 启用。
 
-interface RssHubSourceConfig {
-  collectorType: "rsshub";
-  rsshubInstanceId: string;  // 对应 AIHOT 中登记的实例，不直接散落域名
-  rsshubRoute: string;       // 路由模板/路径，不包含密钥
-  upstreamAuthority: string; // 原始发布机构/站点
-  upstreamSectionUrl?: string;
-  accessSecretRef?: string;  // secret 名称引用，不存储 secret 值
-  cachePolicy: "default" | "short_ttl" | "bypass_if_supported";
-}
-```
+RSSHub 只是 Feed 生成端，AIHOT 继续使用现有 RSS Collector、去重、内容读取和入库链路。
 
-实例登记信息单独配置：base URL、环境标识、健康检查路径、超时、并发和速率上限、访问控制类型、密钥 secret 引用、最后验证的 RSSHub commit/build 时间。密钥只从部署 secret 注入，禁止写入 Git、source JSON、日志或可分享的 Feed URL。
+需要记录的 rsshubInstanceId、路由路径、上游机构、原始栏目 URL、最后验证时间和替代来源等信息，应放入信源登记/来源元数据层；不要未经 schema 扩展就塞入 RSS config，否则会被当前 unsupportedConfig 校验拒绝。若后续确需在数据库中一等化管理这些字段，再单独设计兼容迁移。
+
+RSSHub 的 Access Key 不应写入 Git、普通来源 JSON 或日志。若实例启用了访问控制，应通过 AIHOT 的 secret 管理能力注入请求凭据；在当前配置契约尚未支持安全凭据引用前，不要把带明文 key 的 URL 存入可导出配置。
 
 ### C.4 信源接入决策顺序
 
@@ -479,7 +474,7 @@ RSSHub 的缓存有助于减少上游请求，但缓存也可能使法规公告�
 - [ ] 确认 `ET-yzk/RSSHub` 的 upstream、当前 commit、上游同步 workflow 和 Vercel 部署 commit。
 - [ ] 从实际部署实例读取路由目录/健康状态；整理汽车法规相关路由清单，逐条验证是否指向官方上游栏目。
 - [ ] 登记 RSSHub 实例及密钥引用；核对 Access Key、限流、缓存、超时和 Vercel 部署限制。
-- [ ] 实现/配置 RSSHub Feed Adapter，复用 RSS/Atom 解析、幂等和采集运行记录。
+- [ ] 将已验证的 RSSHub Feed URL 登记为普通 kind=rss 信源，复用现有 RSS/Atom 解析、幂等和采集运行记录；不要重复实现 RSSHub 专用 Collector。
 - [ ] 为每个 RSSHub 路由建立样本 fixture、原文链接回查和路由健康检查。
 - [ ] 对 P0 官方来源建立 API 优先或原站定期复核策略。
 
