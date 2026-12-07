@@ -396,3 +396,97 @@ interface SourceCollector {
 ## 附录 B：关联工作
 
 法规信源采集和法规事件模型由本分支负责。用户订阅配置、多订阅管理、推送聚合、飞书卡片、邮件渠道、投递重试与投递历史由 `feature/subscription-platform-upgrade` 负责。两分支通过稳定的法规事件和统一 ingest 契约集成。
+
+
+## 附录 C：接入用户自建 RSSHub 实例（ET-yzk/RSSHub）
+
+### C.1 定位与边界
+
+用户已提供自建 RSSHub 代码仓库 `ET-yzk/RSSHub` 和部署实例 `https://rss-hub-kappa-ebon.vercel.app/`。RSSHub 纳入本方案，作为法规信源的**Feed 发现与抓取适配层**，不是法规权威性等级，也不是法规事实数据库。
+
+- RSSHub 可以将支持路由的网页栏目或第三方平台转换为 RSS/Atom，降低 AIHOT 为每个栏目编写网页解析器的成本。
+- Source 的 `sourceTier` 仍由原始发布机构决定。例如，RSSHub 输出的 EUR-Lex 官方法规 feed 仍可归属 S1；RSSHub 输出的行业媒体 feed 仍是 S4。不能因为经过自建 RSSHub 就提高来源可信度。
+- AIHOT 应保存原始发布机构、原始页面 URL、RSSHub feed URL、采集时间和原始条目元数据；最终法律状态仍须回到官方文件/元数据核验。
+- 订阅平台分支不直接访问 RSSHub；它只消费 AIHOT 规范化后的资讯和 RegulationEvent。
+
+### C.2 当前仓库初步检查结果与限制
+
+已通过 GitHub 仓库读取 `ET-yzk/RSSHub` 的 `README.md` 和 `package.json`：
+
+- README 表明该仓库是 RSSHub 项目代码，文档与上游 RSSHub 项目保持关联。
+- package 元数据中的包名为 `rsshub`，版本字段为 `1.0.0`，仓库元数据指向上游 `DIYgod/RSSHub`。该版本字段不能单独证明当前部署实例对应的上游 commit 或构建版本。
+- 本次仓库检索尚未验证到专门针对汽车法规机构的自定义路由，也未确认自动同步上游的 workflow。
+- GitHub 仓库可读不代表 Vercel 实例运行正常；部署 URL 的实时状态、当前构建 commit、环境变量、访问控制、缓存配置和已部署路由清单仍需通过实例健康检查或部署设置核实。
+
+因此实施前必须补做：确认 fork 的 upstream/base commit、部署 commit 与分支、上游同步方式、实际可用路由清单，以及 Vercel 实例是否启用 Access Key/其他访问控制。不得把未知状态写成已验证能力。
+
+### C.3 AIHOT 的 RSSHub Adapter
+
+扩展 `CollectorType`，建议增加 `rsshub`；同时保留 `rss`/`atom` 原生 Feed 采集能力。RSSHub 是 Feed 的提供端，AIHOT 仍使用统一 Feed Collector 解析 RSS/Atom。
+
+建议配置字段：
+
+```ts
+type CollectorType =
+  | "rss" | "atom" | "rest_api" | "web_list"
+  | "document_repository" | "rsshub";
+
+interface RssHubSourceConfig {
+  collectorType: "rsshub";
+  rsshubInstanceId: string;  // 对应 AIHOT 中登记的实例，不直接散落域名
+  rsshubRoute: string;       // 路由模板/路径，不包含密钥
+  upstreamAuthority: string; // 原始发布机构/站点
+  upstreamSectionUrl?: string;
+  accessSecretRef?: string;  // secret 名称引用，不存储 secret 值
+  cachePolicy: "default" | "short_ttl" | "bypass_if_supported";
+}
+```
+
+实例登记信息单独配置：base URL、环境标识、健康检查路径、超时、并发和速率上限、访问控制类型、密钥 secret 引用、最后验证的 RSSHub commit/build 时间。密钥只从部署 secret 注入，禁止写入 Git、source JSON、日志或可分享的 Feed URL。
+
+### C.4 信源接入决策顺序
+
+每个法规栏目按以下优先顺序选择采集方式：
+
+1. **官方 API / 官方结构化数据优先**：如 EUR-Lex/Cellar、NHTSA、Federal Register、law.go.kr、e-Gov 等，优先由 AIHOT 原生 Collector 直连，以保留完整字段、分页游标、官方 ID 和更新时间。
+2. **官方 RSS/Atom 次之**：若官方已提供稳定 Feed，直接订阅，不必绕经 RSSHub。
+3. **RSSHub 适配**：官方无 API/Feed、RSSHub 已有稳定路由且路由抓取对象确为官方栏目时，使用自建实例。
+4. **AIHOT 专用 Web/PDF Collector**：RSSHub 无路由、路由不稳定、或需要抓取法规正文/附件/历史版本时，使用专用采集器。RSSHub Feed 只作为发现入口时，也必须沿原文链接回抓正式文件。
+
+RSSHub 路由目录应记录 route path、上游站点、栏目、地区、语言、路由维护状态、最近验证时间、实际 Feed URL 模板、预期更新频率和替代采集方案。每条路由必须经过样本验证后才能启用。
+
+### C.5 Feed 解析、幂等与法规回查
+
+- 保存 RSS/Atom 原始条目的 `guid/id`、`link`、`title`、`published`、`updated`、摘要、作者及原始 XML/JSON（按存储策略）。
+- 幂等键优先使用 `source_id + upstream_guid`；缺少 GUID 时使用规范化原文 URL，不能只用标题。
+- RSSHub Feed 的发布日期可能来自上游页面，也可能是路由解析结果；保留原始值并标记日期字段来源，不能将抓取时间当作发布日期。
+- 对命中法规主题的条目，跟随原始官方链接抓取详情、附件和 PDF；计算 SHA-256，建立文档身份与版本记录。
+- 若 RSSHub Feed 只提供摘要或遗漏官方编号、生效日期、修订状态，事件保持候选/待核验，不得仅依赖摘要形成确定法律结论。
+- 同一栏目若官方 API 与 RSSHub 同时采集，需配置主备关系和跨源去重，不得重复生成法规事件。
+
+### C.6 缓存、时效和运行监控
+
+RSSHub 的缓存有助于减少上游请求，但缓存也可能使法规公告的发现时间晚于原站。对 P0 高优先级法规源：
+- 优先走官方 API；若只能走 RSSHub，设置较短但尊重上游限制的轮询周期，并定期直接抽查官方栏目。
+- 记录 `feed_published_at`、`feed_updated_at`、`fetched_at`、`upstream_document_date`，监控发现延迟。
+- 监控实例可用率、HTTP 状态、响应时间、Feed XML/Atom 解析成功率、条目数、最新条目时间、连续无新增时长、路由异常和原文链接可达率。
+- 区分 RSSHub 实例故障、单条 route 故障、上游站点改版、正常无新增和缓存陈旧；不要把这些情况统一标成“信源无更新”。
+- 实例/路由升级后运行回归样本，避免上游 RSSHub 更新导致已有路由结构变化而静默丢失数据。
+
+### C.7 实施任务与验收补充
+
+在 Phase 0–1 增加：
+- [ ] 确认 `ET-yzk/RSSHub` 的 upstream、当前 commit、上游同步 workflow 和 Vercel 部署 commit。
+- [ ] 从实际部署实例读取路由目录/健康状态；整理汽车法规相关路由清单，逐条验证是否指向官方上游栏目。
+- [ ] 登记 RSSHub 实例及密钥引用；核对 Access Key、限流、缓存、超时和 Vercel 部署限制。
+- [ ] 实现/配置 RSSHub Feed Adapter，复用 RSS/Atom 解析、幂等和采集运行记录。
+- [ ] 为每个 RSSHub 路由建立样本 fixture、原文链接回查和路由健康检查。
+- [ ] 对 P0 官方来源建立 API 优先或原站定期复核策略。
+
+验收标准：
+- AIHOT 能区分 RSSHub 实例健康与具体路由健康；
+- 每个 RSSHub 条目都可追溯至原始发布机构和原文链接；
+- 同一官方文档通过 API、原生 Feed 和 RSSHub 多路发现时不会重复入库；
+- RSSHub 缓存或路由故障不会被误判为官方机构长期无更新；
+- 未经官方原文/元数据核验的法律状态保持未核验；
+- 实例凭据不进入仓库、日志和用户可见链接。
