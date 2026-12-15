@@ -20,6 +20,7 @@ import { noiseFiltered } from "@aihot/backend/sources/filters";
 
 const source = (config: Record<string, unknown>) => ({ id: "test-list", config }) as never;
 
+let nullResultReads = 0;
 const pages: Record<string, () => string> = {
   // A news site's feed: a teaser that ends in "Read the full story", next to a post whose feed carries it whole.
   "/teaser.xml": () =>
@@ -67,6 +68,11 @@ const pages: Record<string, () => string> = {
   "/null-envelope.json": () => JSON.stringify({ code: 1, msg: "token 已过期", data: null }),
   // An items path that points at an object, not an array.
   "/object-items.json": () => JSON.stringify({ total: 2, rows: [{ title: "A" }], items: { a: 1, b: 2 } }),
+  // A search API that answers 200 with a null result list and a success message, then recovers.
+  "/null-once.json": () => {
+    nullResultReads += 1;
+    return JSON.stringify({ code: "200", success: true, message: "查询成功", data: { searchResult: { dataResults: nullResultReads === 1 ? null : [{ title: "Recovered", url: "https://example.org/recovered" }], total: 0 } } });
+  },
 };
 function article(title: string, text: string) {
   return `<html><head><title>${title}</title><meta property="article:published_time" content="2026-09-23T12:00:00Z"></head><body><article><h1>${title}</h1><p>${text}</p></article></body></html>`;
@@ -369,6 +375,13 @@ test("an items path that is not an array names the layer it stopped at, that lay
     /found an object with keys a, b/);
   await assert.rejects(items("data.items", "null-envelope.json"),
     /items path data\.items did not resolve to an array: found nothing at data \(null\); upstream said: token 已过期/);
+});
+
+test("a 200 with a null result list is read again instead of failing the source", async () => {
+  nullResultReads = 0;
+  const items = await fetchJsonList({ id: "test-json", config: { url: `${site}/null-once.json`, itemsPath: "data.searchResult.dataResults", titlePaths: ["title"], urlTemplate: "{raw:url}" } } as never);
+  assert.deepEqual(items.map((c) => c.title), ["Recovered"]);
+  assert.equal(nullResultReads, 2, "the null answer was not accepted as an empty list");
 });
 
 test("a source's language reaches its listing, detail page and article body, which stay in that language", async () => {

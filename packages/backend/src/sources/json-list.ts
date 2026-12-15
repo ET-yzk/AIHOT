@@ -1,4 +1,5 @@
 // JSON sources: plain JSON APIs, JSON embedded in HTML (script tags, window variables).
+import { setTimeout as delay } from "node:timers/promises";
 import { credential } from "../config.ts";
 import { languageHeaders, requireOk } from "../lib/http-fetch.ts";
 import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
@@ -178,6 +179,13 @@ function notAnArray(data: unknown, items: unknown, path: string | undefined): st
   return `items path ${path ?? "(root)"} did not resolve to an array: found ${found}${reason ? `; upstream said: ${reason}` : ""}`;
 }
 
+/**
+ * A 200 whose result list is null is an upstream hiccup, not an empty list: the MIIT search API answered
+ * this way for ~12% of production reads. Read again before reporting the source failed.
+ */
+const NULL_ITEMS_ATTEMPTS = 4;
+const NULL_ITEMS_RETRY_MS = 500;
+
 export async function readJsonList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
   const c = source.config;
   const url = String(c.url ?? "");
@@ -190,41 +198,48 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
   const method = String(c.method ?? "GET").toUpperCase();
   let text: string;
   let validator: ListingValidator | null = null;
-  // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
-  if (embedded && url.startsWith(JINA_PREFIX)) {
-    text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", perRead: true })).markdown;
-  } else if (!url.startsWith(JINA_PREFIX) && method === "GET" && !c.bodyJson) {
-    const cond = await fetchConditionalListing(url, source, headers, {
-      force: opts.force,
-      cursorKey: "listing",
-      redirectPolicy: "same-origin",
-      method,
-      timeoutMs: 25_000,
-    });
-    validator = cond.validator;
-    if (cond.notModified) return { candidates: [], validator, notModified: true };
-    text = requireOk(cond.res).text();
-  } else {
-    text = requireOk(await fetchListing(url, {
-      redirectPolicy: "same-origin",
-      method: c.method ?? "GET",
-      headers: c.bodyJson ? { ...headers, "content-type": "application/json" } : headers,
-      body: c.bodyJson ? JSON.stringify(c.bodyJson) : undefined,
-      timeoutMs: 25_000,
-    })).text();
-  }
-  let data: unknown;
-  if (embedded) data = embeddedJson(text, source);
-  else {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new FetchError("response is not JSON");
-    }
-  }
   const itemsPath = c.itemsPath || c.jsonKey || undefined;
-  let items = itemsPath ? getPath(data, itemsPath) : data;
-  if (c.itemsObjectValues && items && typeof items === "object" && !Array.isArray(items)) items = Object.values(items);
+  // A Jina read is paid: one request per attempt, so only the direct reads are worth repeating.
+  const retryNullItems = !url.startsWith(JINA_PREFIX);
+  let data: unknown;
+  let items: unknown;
+  for (let attempt = 1; ; attempt++) {
+    // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
+    if (embedded && url.startsWith(JINA_PREFIX)) {
+      text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", perRead: true })).markdown;
+    } else if (!url.startsWith(JINA_PREFIX) && method === "GET" && !c.bodyJson) {
+      const cond = await fetchConditionalListing(url, source, headers, {
+        force: opts.force,
+        cursorKey: "listing",
+        redirectPolicy: "same-origin",
+        method,
+        timeoutMs: 25_000,
+      });
+      validator = cond.validator;
+      if (cond.notModified) return { candidates: [], validator, notModified: true };
+      text = requireOk(cond.res).text();
+    } else {
+      text = requireOk(await fetchListing(url, {
+        redirectPolicy: "same-origin",
+        method: c.method ?? "GET",
+        headers: c.bodyJson ? { ...headers, "content-type": "application/json" } : headers,
+        body: c.bodyJson ? JSON.stringify(c.bodyJson) : undefined,
+        timeoutMs: 25_000,
+      })).text();
+    }
+    if (embedded) data = embeddedJson(text, source);
+    else {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new FetchError("response is not JSON");
+      }
+    }
+    items = itemsPath ? getPath(data, itemsPath) : data;
+    if (c.itemsObjectValues && items && typeof items === "object" && !Array.isArray(items)) items = Object.values(items);
+    if (!retryNullItems || items !== null || attempt >= NULL_ITEMS_ATTEMPTS) break;
+    await delay(NULL_ITEMS_RETRY_MS);
+  }
   if (!Array.isArray(items)) throw new FetchError(notAnArray(data, items, itemsPath));
 
   const out: Candidate[] = [];
