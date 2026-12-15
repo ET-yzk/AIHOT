@@ -29,7 +29,6 @@ node --env-file=.env --env-file=.env.local scripts/migrate.ts
 # The units and the nvm wrapper live in the repo; keep the installed copies in sync.
 mkdir -p "$HOME/.config/systemd/user"
 install -m 644 deploy/systemd-user/regwatch-api.service \
-  deploy/systemd-user/regwatch-web.service \
   deploy/systemd-user/regwatch-worker.service \
   deploy/systemd-user/regwatch-relay.service \
   deploy/systemd-user/regwatch.target \
@@ -38,7 +37,12 @@ install -m 644 deploy/systemd-user/regwatch-api.service \
   "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 
-systemctl --user restart regwatch-api.service regwatch-web.service
+# The web process merged into the API on 3000; stop the old unit before the API binds the port.
+systemctl --user disable --now regwatch-web.service 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/regwatch-web.service"
+systemctl --user daemon-reload
+
+systemctl --user restart regwatch-api.service
 # The worker has ConditionPathExists=.worker-enabled, so this is a no-op until collection resumes.
 systemctl --user restart regwatch-worker.service
 systemctl --user restart regwatch-relay.service

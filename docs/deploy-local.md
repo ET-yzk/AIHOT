@@ -1,6 +1,6 @@
 # 本地 WSL 部署（systemd）
 
-这套是 2026-11-13 起的主部署方式：**WSL 里用用户级 systemd 管 API、worker、web，PostgreSQL 用系统级 cluster service**。远端 `scripts/deploy-direct.sh` 保持原样，随时可以切回服务器。
+这套是 2026-11-13 起的主部署方式：**WSL 里用用户级 systemd 管 API（同服网页）、worker，PostgreSQL 用系统级 cluster service**。远端 `scripts/deploy-direct.sh` 保持原样，随时可以切回服务器。
 
 全程不需要 PowerShell：服务由 systemd 管理，部署和备份都是 WSL 里的 bash 脚本。
 
@@ -9,14 +9,15 @@
 | 组件 | 位置 | 管理方式 |
 |---|---|---|
 | PostgreSQL 17 | WSL `/var/lib/postgresql/17/main`，端口 5433 | `systemctl`（系统级 `postgresql@17-main`） |
-| API | WSL `/home/zkye/project/regwatch`，127.0.0.1:3001 | `systemctl --user regwatch-api` |
+| API（网页 + 接口） | WSL `/home/zkye/project/regwatch`，127.0.0.1:3000 | `systemctl --user regwatch-api` |
 | worker | 同上 | `systemctl --user regwatch-worker`（默认不启动，见下） |
-| web | 同上，127.0.0.1:3000 | `systemctl --user regwatch-web` |
 | 备份 | WSL `~/regwatch-backups` + `F:\backup\09-regwatch` | `systemctl --user regwatch-backup.timer`，每天 04:10，保留 7 份 |
 | 公网入口 | `http://172.17.13.62/` → 本机 3000 | 本机 `regwatch-relay`（反向 SSH）+ .62 的 `regwatch-web.socket` |
 
-入口：**http://127.0.0.1:3000**（本机；不要用 `localhost`，Windows 会先解析成 IPv6 `::1`，而 web 只监听 IPv4）。
+入口：**http://127.0.0.1:3000**（本机；不要用 `localhost`，Windows 会先解析成 IPv6 `::1`，而 API 只监听 IPv4）。
 同事访问 **http://172.17.13.62/**，链路见下面「公网入口」。
+
+2026-12-15 起，网页 SSR 与 API 合并在 `regwatch-api` 一个进程里，监听 3000；旧的 `regwatch-web` 单元已删除，部署脚本会在重启前停用并移除它。
 
 ## Node：用 nvm，不用系统 Node
 
@@ -38,9 +39,7 @@ systemctl --user restart regwatch.target
 systemctl --user stop regwatch.target
 
 systemctl --user restart regwatch-api
-systemctl --user restart regwatch-web
 journalctl --user -u regwatch-api -f
-journalctl --user -u regwatch-web -f
 ```
 
 worker 默认被 `ConditionPathExists=/home/zkye/project/regwatch/.worker-enabled` 跳过，避免在采集/模型关闭时补跑 10-14 之后缺失的日报，刷出大量 “no judgement” 错误。要恢复采集/成刊时：
@@ -70,7 +69,9 @@ cd ~/project/regwatch && ./scripts/deploy-local.sh
 2. `npm install` + `npm run build -w @aihot/web`
 3. `scripts/migrate.ts`
 4. 把仓库里的 `deploy/systemd-user/*` 安装到 `~/.config/systemd/user/` 并 `daemon-reload`
-5. 重启 api / worker / web，启动备份 timer
+5. 停用并移除旧的 `regwatch-web` 单元，重启 api / worker / relay，启动备份 timer
+
+api 由 `deploy/systemd-user/regwatch-api.service` 的 `Environment=API_PORT=3000` 固定在 3000，网页与接口同端口。
 
 未提交的改动不会被部署。
 
@@ -112,7 +113,7 @@ ls -lh ~/regwatch-backups /mnt/f/backup/09-regwatch
 
 - 本机：`regwatch-relay.service` 用 `~/.ssh/regwatch-relay` 连 `zkye@172.17.13.62`，
   在对面绑 `127.0.0.1:3000`，断线 10 秒重连；由 `regwatch.target` 拉起。
-- .62：`regwatch-web.socket` + `regwatch-web.service` 监听 80 并转发到 `127.0.0.1:3000`。
+- .62：`regwatch-web.socket` + `regwatch-web.service` 监听 80 并转发到 `127.0.0.1:3000`（这是 .62 上的历史命名，与本机已删除的 `regwatch-web` 无关）。
   一次性安装（需要 root）见 `deploy/relay-host/README.md`。
 - 本机 IP 变了不用改 .62 的配置；Windows 防火墙也不用为 3000 开口。
 - `SITE_URL` 要写 `http://172.17.13.62:80`，否则页面里的绝对链接会指向 127.0.0.1。

@@ -6,15 +6,15 @@
 同事浏览器
    → 172.17.13.62:80          systemd-socket-proxyd（本目录脚本安装，root）
    → 172.17.13.62:127.0.0.1:3000   反向 SSH 隧道（WSL 的 regwatch-relay.service 维持）
-   → 本机 WSL 127.0.0.1:3000   web（SSR + /api 代理到 3001）
+   → 本机 WSL 127.0.0.1:3000   API（SSR + API 同端口）
 ```
 
 ## 为什么是反向隧道
 
-WSL 的 web 只监听 `127.0.0.1:3000`，Windows 防火墙也不会让 .62 直接访问
+WSL 的 API 只监听 `127.0.0.1:3000`，Windows 防火墙也不会让 .62 直接访问
 `172.17.188.68:3000`。反向隧道由本机主动连出去，所以：
 
-- 不用在 Windows 上开防火墙端口，3000/3001 继续只给本机用
+- 不用在 Windows 上开防火墙端口，3000 继续只给本机用
 - 本机 IP 变了也不用改 .62 的配置
 - .62 上只需要一个监听 80 的 socket 代理
 
@@ -69,7 +69,7 @@ curl -s http://172.17.13.62/api/health
 | `172.17.13.62` 拒绝连接 | .62 上 `systemctl status regwatch-web.socket` |
 | 502 / 连接被重置 | 本机 `systemctl --user status regwatch-relay`，.62 上 `ss -lntp \| grep :3000` 是否有人监听 |
 | 隧道反复重连 | `journalctl --user -u regwatch-relay -n 50`，确认 .62 的 sshd 允许 `AllowTcpForwarding`（默认允许） |
-| 页面能开但链接跳到 127.0.0.1 | `.env.local` 的 `SITE_URL` 要写成 `http://172.17.13.62:80`，然后重启 `regwatch-web` |
+| 页面能开但链接跳到 127.0.0.1 | `.env.local` 的 `SITE_URL` 要写成 `http://172.17.13.62:80`，然后重启 `regwatch-api` |
 
 ## 卸载
 

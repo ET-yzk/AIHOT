@@ -1,6 +1,6 @@
 [Unit]
 Description=RegWatch reverse tunnel to 172.17.13.62 (public :80)
-After=network-online.target regwatch-web.service
+After=network-online.target regwatch-api.service
 Wants=network-online.target
 
 [Service]

@@ -1,7 +1,7 @@
 [Unit]
-Description=RegWatch local stack (API + worker + web)
-Wants=regwatch-api.service regwatch-worker.service regwatch-web.service regwatch-relay.service
-After=regwatch-api.service regwatch-worker.service regwatch-web.service
+Description=RegWatch local stack (API + web, worker, relay)
+Wants=regwatch-api.service regwatch-worker.service regwatch-relay.service
+After=regwatch-api.service regwatch-worker.service regwatch-relay.service
 
 [Install]
 WantedBy=default.target
