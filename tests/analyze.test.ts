@@ -68,7 +68,7 @@ const provider = await stub((_hit, req) => {
     if (marker === "SENSITIVE") return new Reply(400, { contentFilter: [{ level: 1, role: "user" }], error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容" } });
     return answer({ itemType: LAUNCH_ITEM_TYPE, authorRole: "principal", tags: ["新车发布", "OTA 升级", "不存在的标签"], editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
-  if (step === "structure") return answer({ category: "regulation", tags: ["法规动态", "功能安全"], subjects: ["miit", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "车型", occurredAt: null, evidence: "a team released a version", conditions: [] } });
+  if (step === "structure" || step === "structure_summarize") return answer({ category: "regulation", tags: ["法规动态", "功能安全"], subjects: ["miit", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "车型", occurredAt: null, evidence: "a team released a version", conditions: [] }, ...(step === "structure_summarize" ? { titleZh: `翻译标题 ${marker}`, summaryZh: `翻译摘要 ${marker}。第二句补充影响。` } : {}) });
   return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。`);
 });
 pointModels(provider.url);
@@ -153,7 +153,7 @@ test("the first copy stands when the provider refuses the mend, the mend changes
 
 test("structure retains grounded conditions, rejects invented or unseen quotes, and does not infer missing scope", async () => {
   const input = (await loadAnalyzeInput(await article("CONDITIONS", {
-    bodyText: "Preview is free for Pro users until October 10.\n" + "x".repeat(11000) + "\nOnly available in the US. " + "x".repeat(MAX_BODY_CHARS) + "This late detail was not sent.",
+    bodyText: "Preview is free for Pro users until October 10.\n" + "x".repeat(11000) + "\nThis late detail was not sent. " + "x".repeat(MAX_BODY_CHARS) + "\nOnly available in the US.",
   })))!;
   input.translationZh = "仅中文译文中出现的限制";
   const frame = { title: "预览上线", evidence: "Preview is free for Pro users until October 10.", conditions: [
@@ -165,7 +165,7 @@ test("structure retains grounded conditions, rejects invented or unseen quotes, 
   const base = { category: "regulation", tags: [], subjects: [], fact: frame };
   const out = normalizeStructure(StructureSchema.parse(base), input);
   assert.ok(buildMaterial(input).includes("Only available in the US."), "a condition after the old 7000-character cutoff reaches the model");
-  assert.ok(buildMaterial(input).includes("后文未提供"));
+  assert.ok(buildMaterial(input).includes("此处省略中段"));
   assert.equal(out.scope, "unknown", "an older result with a fact is not proof of single scope");
   assert.deepEqual(out.fact?.conditions, frame.conditions.slice(0, 2));
   assert.equal(out.fact?.evidence, frame.evidence);
@@ -185,13 +185,14 @@ test("structure retains grounded conditions, rejects invented or unseen quotes, 
   assert.equal(titleOnly.fact, null);
 });
 
-test("a near-selected item is written like a selected one; below the floor it is translated", async () => {
+test("a near-selected item is written with a summary; below the floor it is translated", async () => {
   const near = await analyzeArticle(await article("RESCUE"));
-  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, "理由 RESCUE"], `${FLOOR + 1} + ${FLOOR} > 2 × ${FLOOR}`);
+  // The combined structure/summarize step writes the near-selected item's copy; it carries no separate reason.
+  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, null], `${FLOOR + 1} + ${FLOOR} > 2 × ${FLOOR}`);
   const lowId = await article("LOW");
   const low = await analyzeArticle(lowId);
   assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "翻译标题 LOW", null]);
-  assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure", "summarize"]);
+  assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure_summarize"]);
   assert.deepEqual((await row(lowId)).tags, ["法规动态", "功能安全", "工信部"], "structure tags");
 });
 

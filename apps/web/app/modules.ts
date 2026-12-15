@@ -120,7 +120,10 @@ export interface WebModule {
   tabs?: Tab[];
   /** The 我的 page: rows ahead of the engine's tools. */
   tools?: Array<{ to: string; label: Text; icon: ReactNode }>;
-  /** Parts of every public page (root.tsx); the admin has its own chrome and gets none of them. */
+  /**
+   * Parts of every public page (root.tsx); the admin has its own chrome and gets none of them. A page that keeps
+   * something at the window's foot keeps clear of the "Prefer English?" bar with var(--english-hint-cover) (app.css).
+   */
   root?: {
     /** An inline script in <head>, after the theme's: it runs before the page paints. */
     bootScript?: string;
@@ -147,7 +150,7 @@ export interface WebModule {
    * heading, the line under it, the example in the box and the tips beside the form, in place of the site's.
    * The link may also carry `content`, what the reader has already typed there: the page's box starts with it.
    */
-  feedbackGuide?: { title: string; lead: string; example: string; tips: string[] };
+  feedbackGuide?: { title: Text; lead: Text; example: Text; tips: Text[] };
   /** A press a page reports for the site's own counts (lib/clicks.ts): what was pressed, nothing about the reader. */
   onClick?: (target: string) => void;
   /** The terms page's footer: links after the engine's (routes/terms.tsx). */

@@ -29,10 +29,10 @@ const ALONE = `ZZ${T}`;
 // about the topic point one way, everything else another. The judge calls the first candidate the same
 // occurrence, unless the post says NOPE or the candidate says OTHER.
 // The topic's axis and the markers' dimensions are this run's own, so stored vectors of earlier runs never match them.
-const axis = 2 + (parseInt(T.slice(-4), 36) % 1000);
+const axis = 2 + (parseInt(T.slice(-4), 36) % 250);
 const VECTORS = new Map<string, Array<[number, number]>>();
 /** A direction in this run's dimensions base, base + 1, …, apart from the topic's. */
-const direction = (base: number, components: number[]): Array<[number, number]> => components.map((x, i) => [2 + ((axis - 2 + base + i) % 1000), x]);
+const direction = (base: number, components: number[]): Array<[number, number]> => components.map((x, i) => [2 + ((axis - 2 + base + i) % 250), x]);
 let postJudgements = 0;
 /** The candidates the judge was shown for the last post. */
 let shown: string[] = [];
@@ -40,7 +40,7 @@ const provider = await stub((_hit, req) => {
   const body = JSON.parse(req.body) as { input?: string[]; messages?: Array<{ role: string; content: string }> };
   if (body.input) {
     return { data: body.input.map((text, index) => {
-      const embedding = Array<number>(1024).fill(0);
+      const embedding = Array<number>(256).fill(0);
       const marked = [...VECTORS].find(([marker]) => text.includes(marker))?.[1];
       if (marked) for (const [i, x] of marked) embedding[i] = x;
       else embedding[text.includes(TOPIC) ? axis : text.includes(ALONE) ? axis + 1 : 1] = 1;

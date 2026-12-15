@@ -9,6 +9,68 @@
 
 ---
 
+## 2026-12-15 · 第十二次合并：上游 `34f6e90`（CG-UF 归组重写、单进程 Web/API、移除 admin、飞书报告、L0 快照）
+
+上游 92 个提交、424 个文件（+38823/−11380），48 个冲突文件（5 个删除/修改、43 个双方修改）。基线
+`pre-sync-20261215-dev`（`ace7751`）：1302 项 / 1275 过 / 0 红 / 27 跳。
+
+本次仍按「代码取上游结构 + 本站语义」合并，但 **CG-UF 归组本次不接收**：上游把事件归组重写为
+`events/signature.ts` + `graph.ts` + `index.ts`（约 5,968 行），依赖 `IndustryGroupingPack` 和一套 AI 行业词表
+（`GROUPING_PACK`：openai/anthropic/gemini/…、模型族、benchmark、rolling URL）。本站 `industry/taxonomy.ts`
+是车载/法规实体，上游的归组测试也按 AI 实体写（agent/meta/anthropic、模型族、benchmark），强行接收会让
+故事页的合并规则与本站行业不匹配。本次保留本站旧归组（`events/group.ts` + `cards.ts`/`consolidate.ts`/
+`relate.ts`/`recall.ts`/`merge.ts` 等），CG-UF 作为独立项目再评估；上游新增的 `events/index.ts`、`signals.ts`、
+`graph.ts`、`signature.ts`、`selection-value.ts` 和 `events.rematch` 队列随之移除。
+
+| 编号 | 冲突 | 取谁 | 理由 |
+|---|---|---|---|
+| D1 | `apps/api/src/routes/admin.ts`、`apps/web/app/routes/admin/*`、`contracts/admin.ts`、`backend/admin/auth.ts`、`backend/admin/navigation.ts`、`web/app/lib/admin.server.ts`、`apps/api/src/app.ts` | 本站 | 上游开源版移除 `/admin` 网页后台与 `ADMIN_PASSWORD`；本站保留后台，恢复整条管理链与 `if (ADMIN) registerAdmin(app)`，`config.ts` 恢复 `adminPassword`。上游新增的模块 admin（`adminPageGet`）保留 |
+| D2 | `packages/backend/src/events/*`、`jobs/events.ts`、`jobs/queue.ts`、`operations/retention.ts` | 本站旧归组 | 见上；恢复 `group.ts`/`cards.ts`/`consolidate.ts`/`relate.ts`/`recall.ts`/`merge.ts`/`corrections.ts`/`related.ts`/`hot.ts`/`copy.ts`/`identity.ts`，`jobs/events.ts` 恢复本站串行归组；移除 `events.rematch` 队列与 `retention.ts` 对已不存在的 `story_heat_hourly`/`grouping_decisions` 的清理 |
+| D3 | `packages/backend/src/reports/edition.ts` | 两者并存 | 日报补漏同时保留 BR-22（权威源单独成立 / 3 方独立）与上游共识（事实 3 方 / 故事 6 方、评分 65）：`fact_stats` 增加 `authoritative`，official 分支接受 `authoritative OR via_fact OR score>65`，consensus 分支原样保留；`dailyEdition` 用 `coveredStories` 排除已覆盖故事 |
+| D4 | 单进程 Web/API | 接收上游 | `apps/api/src/http/web.ts`、`media-main.ts` 接收，`apps/web/server.ts`、`api-proxy.server.ts` 删除；线上仍是 `regwatch-api`/`regwatch-worker`/`regwatch-web` 三服务，本次只同步代码不部署，切单进程需改 systemd/Caddy |
+| D5 | `sources/mp.ts`、`providers/dajiala.ts`、`jobs/queue.ts`、`jobs/sources.ts`、`apps/worker/src/schedules.ts` | 本站 | 保留公众号（Dajiala）采集：恢复 `sources.mp` 队列、`checkMpAccount` handler、`sources.mp-reconcile` 定时；`jobs/queue.ts` 的 `JobData`/`QUEUES`/`QUEUE_OPTIONS` 同步补回 |
+| D6 | `packages/backend/src/lib/http-fetch.ts` | 并集 | 保留本站 internal egress allowlist、`canSwitch`、`acquireOrigin`；接收上游 `destinationPool`/`connectTimeout` 与 origin 队列。`guardedLookup` 仍按 `privateFeedHosts` 放行自建服务；`tests/url.standalone.test.ts` 的 rebind 用例适配「入队前后两次 URL 检查」，仍断言连接层拒绝 metadata |
+| D7 | `packages/backend/src/content/extract.ts` | 上游结构 + 本站预算 | 收 `jinaHostCircuit`/`host`；不吞 `BudgetExceededError`，预算熔断仍交给 worker 按 provider 节奏重试 |
+| D8 | `packages/backend/src/providers/llm.ts` | 并集 | 保留 `llmUnlimitedMaxTokens`、`enterModel`/`leaveModel` 并发闸门、`callTimeout`；接收 `preparePrompt` 哈希/`plan`、`paid.deadline`（仅 judge_feedback），fetch 用 `paid.deadline ?? AbortSignal.timeout(timeoutMs)` |
+| D9 | `packages/backend/src/notify/feishu.ts` | 并集 | `tenantToken` 保留为 `shared<void,string>`，保住 `projection/bitable.ts` 的 import；上游报告推送与 `FEISHU_API_BASE` 接缝接收 |
+| D10 | `packages/backend/src/modules.ts` | 并集 | 保留 `reportBlocks`，接收上游 `tables`/`pendingRemovalColumns`；补全 `moduleReportBlocks`/`allL0Routes` |
+| D11 | `packages/backend/src/publication/search-index.ts` | 本站 | 保留 `PUBLIC_API_CATEGORY_KEYS`（FORK-CHANGES D5 的旧口径），不写死 AI 示例站分类 |
+| D12 | `packages/backend/src/sources/json-list.ts` | 并集 | 保留本站 `delay` + `load` 两个 import；删上游重复 fetch 块，保留本站 null 重读循环 |
+| D13 | `package.json`、`scripts/smoke.ts` | 本站 | 保留本站 `typecheck`（含 `scripts`）与 smoke 的 PAGES（weekly/monthly/subscriptions/sources/admin/login） |
+| D14 | 测试 | 本站夹具 + 上游新语义 | `apps/web/tests/web-server.ts` 取上游新单进程 harness，分类夹具 `ai-models` 改为本站 `regulation`；`events`/`news-value`/`grouping-reliability` 取本站旧归组测试；`related-evidence`/`source-dates`/`withdrawn-recall` 取本站；删除上游新增且只测已移除功能的 `clustering-invariants`/`retention`/`worker-performance`/`stories-topics-geo`；`publication-caches` 的 topic 用例改用本站 `byd`/`geely`/`vehicle-launch`；`cache-serving` 的 cached-200 hook 断言按本站 SSR 缓存实际行为调整 |
+
+其他随上游接收但需留意的改动：飞书报告推送、L0 快照、54 个迁移、origin cache、english demand、Jina
+主机熔断、prompt 哈希等原样接收。`industry/topics.json` 保持本站；上游新 `topics.ts` 对 company topic 从
+`entityId` 派生 `entity:<id>`，本站 topics 可直接用。`scripts/eval-selection-core.ts` 上游新增、本站原先删除，
+本次没有保留（上游新测试已删除）。
+
+本轮合并中补做的兼容与测试适配（2026-12-15）：
+
+- 归组模型步骤：上游 `editorial/models.ts` 删掉了本站旧归组用的 `groupReview` 能力，恢复 `GROUP_REVIEW_MODEL`
+  能力；`tests/setup.ts` 补回 `groupReview` 的测试预设（mimo），否则旧归组的复核调用会落到未配置的 `default`。
+- 管理预览：`backend/admin/preview.ts` 恢复本站版（有 `ADMIN` 时用 `sessionPrincipal`，并保留模块 previewer），
+  否则密码会话拿不到 preview actor。
+- 回执：`providers/receipts.ts` 不再在 `paidRequest`/`completeReceipt` 写入时裁剪 chat 响应，裁剪只由
+  `pruneCompletedReceiptResponses` 对旧回执执行；`operations/alerts.ts` 补 Dajiala 的告警名。
+- 发现：`publication/sitemap.ts` 的 reports 站点地图只给完整报告（有 `sections`）带 lastmod，部分日报/引用
+  文章的日报不带；通知清单只给「有更正」的报告日期（`updated_at > generated_at`），不让引用文章的更新借给报告。
+- 架构测试：`apps/web/tests/**` 允许 import backend 测试 harness；`production()` 不再读已删除的
+  `apps/web/server.ts`；`.env.example` 补 `ADMIN_PASSWORD`，删掉代码已不读的 `WEB_HOST`/`WEB_PORT`。
+- 上游新语义的测试适配：新时间线把同一事件的多篇报道折成一张故事卡（`content-publication`/`news-value`
+  的卡片数按此调整）；近入选文章由合并的 structure+summarize 步骤写作，不再单独带 `reasonZh`
+  （`analyze` 用例按此调整）；X 搜索按 self-thread 策略拆 shard（`x-shards` 用 `planXShards` 验证）；
+  `recall-pool` 恢复本站旧归组用例（上游新用例要求 CG-UF 的 `GREATEST(discovered_at, created_at)`，
+  本站旧 `recall.ts` 不提供）；`signals` 的测试向量按 256 维缩放；`events` 并发用例容忍相同 batch 命中
+  prompt 缓存（provider 调用 2 或 3 次，回执仍各 1 次）。
+
+验证（2026-12-15，WSL）：`npm run typecheck` 0 错；`npm run test:standalone` 367 项（**359 过 / 0 红 / 8 跳**）；
+`npm run build -w @aihot/web` 成功；`npm run test:web` 117 项（**112 过 / 0 红 / 5 跳**）；全量 DB 套件
+（`scripts/fork/dbtest.sh --db aihot_test --baseline .data/reds-baseline.txt`）：1430 项（**1391 过 / 0 红 / 39 跳**），与基线 0 红相比无新红。
+
+**部署注意**：代码已按上游单进程（API 同时服务网页）合并，但线上仍是 `regwatch-api`/`regwatch-worker`/
+`regwatch-web` 三服务；本次只同步代码并推送 `dev`，不自动部署。要切单进程需改 systemd/Caddy，并先备份。
+`docs/deploy-local.md` 与 `scripts/*.sh` 的本站未提交改动不要动。
+
 ## 2026-12-03 · 第十一次合并：上游 `b86cd84`（正文署名清理、条件列表请求、原始日历日期）
 
 上游 25 个提交，合并约 53 个文件（+2295/−312），4 个冲突文件。基线 `pre-sync-20261203-dev`：

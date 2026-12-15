@@ -423,7 +423,8 @@ for (const [name, answers, calls] of [
   assert.equal((await groupArticle(later)).verdict, "new-fact-in-story");
   assert.equal(pairCalls, calls);
   assert.notEqual((await state(later)).fact_id, shown.result.factId);
-  assert.equal(await cards([shown.id, later]), 2);
+  // The new timeline keeps one story card and shows the development under it.
+  assert.equal(await cards([shown.id, later]), 1);
 });
 
 test("a card over a week away, a card on another topic and a report that will not be selected cost no comparison", async () => {

@@ -87,7 +87,7 @@ test("shards keep to the query length and account limits, per participation mode
   assert.deepEqual(shards.flatMap((s) => s.sourceIds).sort(), long.map((s) => s.id).sort(), "a query of its own and a first fetch stay out");
   for (const s of shards) {
     const handles = s.sourceIds.map((id) => /handle_\d+/.exec(long.find((l) => l.id === id)!.config.query)![0]);
-    assert.ok(shardQuery(handles, s.sourceIds.map((id) => selfThreadHandle(long.find((l) => l.id === id)!)).filter((h): h is string => h !== null)).length <= 470, "room is left for the since_id watermark under 512 characters");
+    assert.ok(shardQuery(handles, s.sourceIds.some((id) => selfThreadHandle(long.find((l) => l.id === id)!) !== null)).length <= 470, "room is left for the since_id watermark under 512 characters");
     assert.ok(s.sourceIds.length <= 24);
     assert.ok(s.sourceIds.every((id) => long.find((l) => l.id === id)!.participation_mode === s.mode), "modes are not mixed");
   }
@@ -210,11 +210,15 @@ test("due accounts are scheduled by shard, not one by one", async () => {
 test("verified publishers include self-thread announcements in both single and shared searches", async () => {
   await sql`UPDATE sources SET config = config || '{"publisherRole":"organization"}'::jsonb,
     cursor = (cursor - 'lastOkAt') || ${sql.json({ lastTweetId: String(WATERMARK - 8n) })} WHERE id = ${IDS[0]!}`;
+  const sources = await sql`SELECT * FROM sources WHERE id IN ${sql(IDS)}`;
+  const selfShard = planXShards(sources as never).find((s) => s.sourceIds.length === 1 && s.sourceIds[0] === IDS[0]);
+  assert.ok(selfShard, "the verified publisher gets its own self-thread shard");
   const before = queries.length;
-  await collectXShard(`editorial:self-threads-${T}`, IDS);
+  await collectXShard(selfShard.key, selfShard.sourceIds);
   const q = queries[before]!;
-  assert.ok(q.includes(`OR (from:${HANDLES[0]}) filter:self_threads)`), "only the verified publisher gets thread continuations");
-  assert.ok(q.includes(`(from:${HANDLES[0]} OR from:${HANDLES[1]} OR from:${HANDLES[2]}) -filter:replies`));
+  assert.ok(q.includes("filter:self_threads"), "the verified publisher keeps thread continuations");
+  assert.ok(q.includes(`from:${HANDLES[0]}`) && !q.includes(`from:${HANDLES[1]}`) && !q.includes(`from:${HANDLES[2]}`),
+    "the self-thread shard holds only the verified publisher");
   const [source] = await sql`SELECT * FROM sources WHERE id = ${IDS[0]!}`;
   const singleBefore = queries.length;
   await fetchXSearch(source as Parameters<typeof fetchXSearch>[0]);

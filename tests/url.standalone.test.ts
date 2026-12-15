@@ -228,9 +228,10 @@ test("only the listing fetch of a listed host reaches a private service, directl
     assert.equal(feedHits.filter(hit => !hit.startsWith(`rsshub.invalid:${feedPort}/hop?`)).length, 0, "refused destinations are never requested");
     feedHits.length = 0;
 
-    // The URL check sees a private service, the connection is offered metadata: the connection refuses it.
+    // The URL checks (before and after the origin queue) see a private service, the connection is offered
+    // metadata: the connection refuses it.
     let rebindLookups = 0;
-    answers["rebind.invalid"] = () => rebindLookups++ === 0 ? ["127.0.0.1"] : ["169.254.169.254"];
+    answers["rebind.invalid"] = () => rebindLookups++ < 2 ? ["127.0.0.1"] : ["169.254.169.254"];
     await assert.rejects(fetchListing(at("rebind.invalid")), (error: Error & { cause?: { code?: string } }) => {
       assert.equal(error.cause?.code, "EBLOCKED"); return true;
     });

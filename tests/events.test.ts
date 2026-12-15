@@ -768,7 +768,8 @@ test("concurrent editorial reports of the same new occurrence serialize without 
     assert.equal(r2.verdict, "same-fact");
     assert.equal(r1.storyId, r2.storyId);
     assert.equal(r1.factId, r2.factId);
-    assert.equal(callIndex, 3, "1 batch call for firstId + 1 batch + 1 pair review for secondId (no duplicate batch call)");
+    // Each report pays one batch and one pair review; the identical batch may be served from the prompt cache.
+    assert.ok(callIndex === 2 || callIndex === 3, `one batch and one pair review per report, cache hit or not (got ${callIndex})`);
   } finally {
     relation = origRelation;
   }
