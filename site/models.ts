@@ -18,19 +18,22 @@ export const PRESETS: Record<string, ModelPreset> = {
     extra: { thinking: { type: "enabled", clear_thinking: false }, reasoning_effort: "high", top_p: 0.95 }, jsonMode: true, vision: true,
     scoreCall: { temperature: 1, maxTokens: 65_536, timeoutMs: 180_000 },
   },
-  // DeepSeek Flash reasons by default; structured tasks switch it off. deepseek-flash-think keeps it on,
-  // with room in the output for the reasoning.
+  // 兜底模型：跟主模型同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
+  // service 用 llm 桶，和 qwen4-core 的 deepseek 桶不同，fallbackModelFor 才会选中它。
+  // 多模态 + 默认思考；fallbackFor 把每一步的 qwen4-core 主模型都指向它，
+  // chatJson 只在主模型 outage 或结果 unknown 时切换。
   "deepseek-flash": {
-    service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY",
-    extra: { thinking: { type: "disabled" } }, jsonMode: true,
+    service: "llm", model: "deepseek-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    reasoningTokens: 4000, jsonMode: true, vision: true,
+    fallbackFor: {
+      prefilter: "qwen4-core", score: "qwen4-core", understand: "qwen4-core", summarize: "qwen4-core", wording: "qwen4-core",
+      structure: "qwen4-core", group: "qwen4-core", groupReview: "qwen4-core", digest: "qwen4-core", report: "qwen4-core",
+      translate: "qwen4-core", feedback: "qwen4-core",
+    },
   },
-  "deepseek-flash-think": {
-    service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY", reasoningTokens: 4000, jsonMode: true,
-  },
-  // 线上主模型：.env 里 LLM_MODEL=deepseek-v4-flash-high 走 caret 网关。本站线上开
-  // LLM_UNLIMITED_MAX_TOKENS=true（额度交给提供方，见 docs/deploy-remote.md），因此这里的
-  // reasoningTokens 只在换回限额模式时起作用。保留具名预设，后台“模型与评测”页可按名选用；
-  // 地址和密钥仍取 LLM_*，不新增环境变量。
+  // 保留的具名预设：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*）。当前线上主模型是
+  // qwen4-core，这个预设供后台“模型与评测”页按名选用；reasoningTokens 只在换回限额模式时起作用
+  // （线上 LLM_UNLIMITED_MAX_TOKENS=true，额度交给提供方）。
   "deepseek-v4-flash-high": {
     service: "deepseek", model: "deepseek-v4-flash-high", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
     reasoningTokens: 32000, jsonMode: true,
@@ -43,17 +46,14 @@ export const PRESETS: Record<string, ModelPreset> = {
     service: "dashscope", model: "qwen3.8-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",
     extra: { enable_thinking: false }, jsonMode: true,
   },
-  // 兜底模型：跟主模型同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
-  // service 复用 deepseek 桶，沿用它的预算与熔断。fallbackFor 把每一步的 default 主模型
-  // 都指向它，chatJson 只在主模型 outage 或结果 unknown 时切换。
-  "qwen3.6-pro-think": {
-    service: "deepseek", model: "qwen3.6-pro-think", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
-    reasoningTokens: 4000, jsonMode: true,
-    fallbackFor: {
-      prefilter: "default", score: "default", understand: "default", summarize: "default", wording: "default",
-      structure: "default", group: "default", groupReview: "default", digest: "default", report: "default",
-      translate: "default", feedback: "default",
-    },
+  // 主模型：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
+  // service 复用 deepseek 桶。qwen4-core 支持多模态输入（384K 上下文，默认 high 思考；
+  // 要更快或更省可换 qwen4-core-low / qwen4-core-nothink / qwen4-core-xhigh）。
+  // 声明 vision 表示它接得住带图的请求；reasoningTokens 只在换回限额模式时起作用
+  // （线上 LLM_UNLIMITED_MAX_TOKENS=true，额度交给提供方）。
+  "qwen4-core": {
+    service: "deepseek", model: "qwen4-core", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    reasoningTokens: 4000, jsonMode: true, vision: true,
   },
   "mimo-v2.6-flash": {
     service: "mimo", model: "mimo-v2.6-flash", baseUrlEnv: "XIAOMI_MIMO_BASE_URL", apiKeyEnv: "XIAOMI_MIMO_API_KEY",
@@ -66,7 +66,20 @@ export const PRESETS: Record<string, ModelPreset> = {
 };
 
 /**
- * 每一步默认用的模型（步骤见后台“模型与评测”页），值是上面的名字或 default。没写的步骤用 default。
- * 如 { score: "glm-5.3-flash-selection", group: "deepseek-flash" }。
+ * 每一步默认用 qwen4-core；兜底由 deepseek-flash 的 fallbackFor 提供。
+ * 部署时还可以用环境变量（PREFILTER_MODEL、SCORE_MODEL……）或后台“模型与评测”页逐步改选。
  */
-export const DEFAULTS: Record<string, string> = {};
+export const DEFAULTS: Record<string, string> = {
+  prefilter: "qwen4-core",
+  score: "qwen4-core",
+  understand: "qwen4-core",
+  summarize: "qwen4-core",
+  wording: "qwen4-core",
+  structure: "qwen4-core",
+  group: "qwen4-core",
+  groupReview: "qwen4-core",
+  digest: "qwen4-core",
+  report: "qwen4-core",
+  translate: "qwen4-core",
+  feedback: "qwen4-core",
+};

@@ -37,13 +37,14 @@ beforeEach(async () => {
 });
 after(async () => { await Promise.all([primary.close(), backup.close()]); await stopBoss(); await closeDb(); });
 
-// 本站的备用模型必须覆盖每一个由 default 主模型服务的步骤；漏一个就是那个步骤永远不会回退。
-test("the site's evaluated fallback covers every capability served by the default model", () => {
-  const preset = MODELS["qwen3.6-pro-think"];
+// 本站的备用模型必须覆盖每一个由 qwen4-core 主模型服务的步骤；漏一个就是那个步骤永远不会回退。
+test("the site's evaluated fallback covers every capability served by the qwen4-core primary model", () => {
+  const preset = MODELS["deepseek-flash"];
   assert.ok(preset, "fallback preset is registered");
   for (const key of Object.keys(CAPABILITIES)) {
-    assert.equal(preset.fallbackFor?.[key], "default", `fallback for ${key}`);
+    assert.equal(preset.fallbackFor?.[key], "qwen4-core", `fallback for ${key}`);
   }
+  assert.notEqual(preset.service, MODELS["qwen4-core"]!.service, "fallback must use a different service bucket");
 });
 
 // 主模型在回退窗口后交给备用；备用没有下一个提供方，必须拿到完整超时，否则慢回答会被两次 30 秒一起截断。
