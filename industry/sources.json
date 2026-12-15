@@ -1631,7 +1631,7 @@
       "kind": "web_list",
       "config": {
         "url": "https://www.ancap.com.au/media-and-gallery/media-releases",
-        "itemSelector": "a[href^=\"/media-and-gallery/media-releases/\"]",
+        "itemSelector": "a[href^=\"/media-and-gallery/media-releases/\"]:has(div.font-bold.text-xs)",
         "linkSelector": "a[href^=\"/media-and-gallery/media-releases/\"]",
         "titleSelector": "p.font-bold",
         "publishedAtRegex": "(\\d{2} [A-Z][a-z]{2} 20\\d\\d)",
