@@ -181,7 +181,8 @@ export function fromHtml(html: string, base: string, source: SourceRow, document
     let date: PublicationDate = { publishedAt: null, publicationTime: null };
     if (c.publishedAtSelector) {
       const d = el.querySelector(c.publishedAtSelector);
-      date = dateFromElement(d?.getAttribute("datetime"), d?.getAttribute("content"), d?.getAttribute("title"), d?.textContent ?? "", c.publishedAtUtcOffset);
+      // Attribute names are case-insensitive in HTML; this DOM keeps the page's spelling, and Next.js writes dateTime.
+      date = dateFromElement(d?.getAttribute("datetime") ?? d?.getAttribute("dateTime"), d?.getAttribute("content"), d?.getAttribute("title"), d?.textContent ?? "", c.publishedAtUtcOffset);
     }
     if (!date.publishedAt && datePattern) {
       date = readPublicationDate(datePattern.exec(el.outerHTML)?.[1], c.publishedAtUtcOffset);
@@ -436,7 +437,7 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
     const dateText = dateInJina ? jina : html;
     if (document && !dateInJina && d.publishedAtSelector) {
       const el = document.querySelector(d.publishedAtSelector);
-      if (el) date = dateFromElement(el.getAttribute("datetime"), el.getAttribute("content"), el.getAttribute("title"), el.textContent ?? "", offset);
+      if (el) date = dateFromElement(el.getAttribute("datetime") ?? el.getAttribute("dateTime"), el.getAttribute("content"), el.getAttribute("title"), el.textContent ?? "", offset);
     }
     if (!date.publishedAt && d.publishedAtRegex && dateText !== null) date = readPublicationDate(new RegExp(d.publishedAtRegex).exec(dateText)?.[1], offset);
     const authoritative = d.publishedAtAuthoritative === true && !!(d.publishedAtSelector || d.publishedAtRegex);

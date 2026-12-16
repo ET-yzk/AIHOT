@@ -121,6 +121,21 @@ test("anchors into the listing page itself are navigation, not posts", () => {
   assert.deepEqual(out.map((c) => c.url), ["https://example.org/blog/mimo-v2-6-tool-call"]);
 });
 
+test("a date attribute spelled dateTime is read as the page's date", () => {
+  // Next.js writes the HTML attribute as dateTime; the DOM reader keeps that spelling, while HTML
+  // itself treats attribute names as case-insensitive. C-NCAP's news cards carry their date only there.
+  const html = '<a class="news-card" href="https://example.org/news/1">' +
+    '<time class="news-card__date" dateTime="2026-11-03">11.03</time>' +
+    '<h2 class="news-card__title">C-NESA规程解读</h2></a>';
+  const out = fromHtml(html, "https://example.org/news", source({
+    url: "https://example.org/news", itemSelector: "a.news-card", linkSelector: "a.news-card",
+    titleSelector: "h2.news-card__title", publishedAtSelector: "time.news-card__date",
+  }));
+  assert.equal(out.length, 1);
+  assert.equal(out[0]?.publishedAt?.toISOString(), "2026-11-02T16:00:00.000Z");
+  assert.equal(out[0]?.publicationTime, "2026-11-03");
+});
+
 test("posts addressed by a query on the listing's path are posts, its pages and filters are not", () => {
   // WordPress plain permalinks: every post is /?p=N on the listing's own path.
   const links: [string, string][] = [
