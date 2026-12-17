@@ -9,6 +9,16 @@
 
 ---
 
+## 2026-12-18 · 模型预设改名与去掉 reasoningTokens
+
+按站点要求调整 `site/models.ts`（只改站点配置，不涉及上游引擎）：`deepseek-v4-flash-high` 改名为
+`deepseek-v4-flash`；`qwen4-core`、`deepseek-flash`、`deepseek-v4-flash` 去掉 `reasoningTokens`
+（线上 `LLM_UNLIMITED_MAX_TOKENS=true`，请求不带 `max_tokens`，该字段本来不生效）。12 步主备仍是
+`qwen4-core` → `deepseek-flash`。服务桶保持原样（qwen4-core 与 deepseek-v4-flash 共用 `deepseek`，
+deepseek-flash 用 `llm`）：新 `service` 名必须有 `budgets` 行和告警显示名，现有在线迁移不允许插入
+数据，`receipts`/`alerts` 的不变量测试会拦住没有预算行的自定义服务；本次未新增服务桶。测试改用了
+新预设名。
+
 ## 2026-12-17 · 模型配置收敛：站点主备只写一处（不改上游引擎）
 
 `site/models.ts` 原来把每步主模型写在 `DEFAULTS`（12 行 qwen4-core），又把同样的主备关系手写在

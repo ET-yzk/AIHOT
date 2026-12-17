@@ -24,14 +24,13 @@ const PRESET_DEFS: Record<string, ModelPreset> = {
   // 同一个桶在主模型被暂停时也会一起暂停）。fallbackFor 由下面的 ROUTES 生成。
   "deepseek-flash": {
     service: "llm", model: "deepseek-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
-    reasoningTokens: 4000, jsonMode: true, vision: true,
+    jsonMode: true, vision: true,
   },
-  // 保留的具名预设：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*）。当前线上主模型是
-  // qwen4-core，这个预设供后台“模型与评测”页按名选用；reasoningTokens 只在换回限额模式时起作用
-  // （线上 LLM_UNLIMITED_MAX_TOKENS=true，额度交给提供方）。
-  "deepseek-v4-flash-high": {
-    service: "deepseek", model: "deepseek-v4-flash-high", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
-    reasoningTokens: 32000, jsonMode: true,
+  // 保留的具名预设：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*），供后台“模型与评测”页按名选用；
+  // service 复用 deepseek 桶。
+  "deepseek-v4-flash": {
+    service: "deepseek", model: "deepseek-v4-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    jsonMode: true,
   },
   "qwen3.7-flash": {
     service: "dashscope", model: "qwen3.7-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",
@@ -44,11 +43,10 @@ const PRESET_DEFS: Record<string, ModelPreset> = {
   // 主模型：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
   // service 复用 deepseek 桶。qwen4-core 支持多模态输入（384K 上下文，默认 high 思考；
   // 要更快或更省可换 qwen4-core-low / qwen4-core-nothink / qwen4-core-xhigh）。
-  // 声明 vision 表示它接得住带图的请求；reasoningTokens 只在换回限额模式时起作用
-  // （线上 LLM_UNLIMITED_MAX_TOKENS=true，额度交给提供方）。
+  // 声明 vision 表示它接得住带图的请求。
   "qwen4-core": {
     service: "deepseek", model: "qwen4-core", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
-    reasoningTokens: 4000, jsonMode: true, vision: true,
+    jsonMode: true, vision: true,
   },
   "mimo-v2.6-flash": {
     service: "mimo", model: "mimo-v2.6-flash", baseUrlEnv: "XIAOMI_MIMO_BASE_URL", apiKeyEnv: "XIAOMI_MIMO_API_KEY",
