@@ -65,7 +65,7 @@ test("a route typo or shared-service fallback fails when site/models.ts is impor
     const cases: Array<[name: string, pattern: RegExp, source: string]> = [
       ["unknown fallback", /ROUTES\.prefilter\.fallback names unknown preset "no-such-model"/, source.replace('fallback: "deepseek-flash"', 'fallback: "no-such-model"')],
       ["default fallback", /ROUTES\.prefilter\.fallback cannot be "default"/, source.replace('fallback: "deepseek-flash"', 'fallback: "default"')],
-      ["shared service", /ROUTES\.prefilter fallback deepseek-v4-flash shares service "deepseek"/, source.replace('fallback: "deepseek-flash"', 'fallback: "deepseek-v4-flash"')],
+      ["shared service", /ROUTES\.prefilter fallback deepseek-flash shares service "llm"/, source.replace('service: "deepseek", model: "deepseek-flash"', 'service: "llm", model: "deepseek-flash"')],
       ["bad env name", /preset glm-5\.3-flash names an invalid environment variable "zhipu_url"/, source.replace('baseUrlEnv: "ZHIPU_BASE_URL"', 'baseUrlEnv: "zhipu_url"')],
     ];
     const files = cases.map(([name, , text], index) => {

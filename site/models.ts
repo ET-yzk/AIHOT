@@ -20,10 +20,10 @@ const PRESET_DEFS: Record<string, ModelPreset> = {
     scoreCall: { temperature: 1, maxTokens: 65_536, timeoutMs: 180_000 },
   },
   // 备用模型：跟主模型同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
-  // service 用 llm 桶，和 qwen4-core 的 deepseek 桶不同，框架才会把它当备用（熔断按 service 记，
+  // service 用 deepseek 桶，和 qwen4-core 的 llm 桶不同，框架才会把它当备用（熔断按 service 记，
   // 同一个桶在主模型被暂停时也会一起暂停）。fallbackFor 由下面的 ROUTES 生成。
   "deepseek-flash": {
-    service: "llm", model: "deepseek-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    service: "deepseek", model: "deepseek-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
     jsonMode: true, vision: true,
   },
   // 保留的具名预设：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*），供后台“模型与评测”页按名选用；
@@ -41,11 +41,11 @@ const PRESET_DEFS: Record<string, ModelPreset> = {
     extra: { enable_thinking: false }, jsonMode: true,
   },
   // 主模型：跟部署同一个 caret 网关（地址和密钥仍取 LLM_*，不新增环境变量）；
-  // service 复用 deepseek 桶。qwen4-core 支持多模态输入（384K 上下文，默认 high 思考；
+  // service 复用 llm 桶。qwen4-core 支持多模态输入（384K 上下文，默认 high 思考；
   // 要更快或更省可换 qwen4-core-low / qwen4-core-nothink / qwen4-core-xhigh）。
   // 声明 vision 表示它接得住带图的请求。
   "qwen4-core": {
-    service: "deepseek", model: "qwen4-core", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    service: "llm", model: "qwen4-core", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
     jsonMode: true, vision: true,
   },
   "mimo-v2.6-flash": {
