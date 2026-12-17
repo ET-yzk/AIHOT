@@ -109,10 +109,16 @@ say(
 );
 for (const [key, route] of Object.entries(ROUTES)) {
   const issues: string[] = [];
-  if (!(route.model in MODELS)) issues.push(`model "${route.model}" is not registered`);
-  if (route.fallback && !(route.fallback in MODELS)) issues.push(`fallback "${route.fallback}" is not registered`);
-  if (route.model in MODELS && route.fallback && route.fallback in MODELS && MODELS[route.model]!.service === MODELS[route.fallback]!.service) {
-    issues.push(`fallback shares service "${MODELS[route.model]!.service}" with primary`);
+  const primary = Object.hasOwn(MODELS, route.model) ? MODELS[route.model] : undefined;
+  const backup = route.fallback && Object.hasOwn(MODELS, route.fallback) ? MODELS[route.fallback] : undefined;
+  if (!primary) issues.push(`model "${route.model}" is not registered`);
+  if (route.fallback && !backup) issues.push(`fallback "${route.fallback}" is not registered`);
+  if (primary && backup && primary.service === backup.service) {
+    issues.push(`fallback shares service "${backup.service}" with primary`);
+  }
+  if (primary && route.fallback) {
+    const resolved = fallbackModelFor(key, route.model);
+    if (resolved !== route.fallback) issues.push(`fallbackModelFor resolves to "${resolved ?? "none"}" instead of "${route.fallback}"`);
   }
   if (issues.length) say(false, `route ${key}`, issues.join("; "));
 }

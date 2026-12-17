@@ -15,17 +15,18 @@
 `deepseek-flash.fallbackFor`（12 行）。现在只在 `site/models.ts` 里写 `ROUTES`（步骤 → 主模型/备用），
 导出的 `DEFAULTS` 和 `PRESETS[*].fallbackFor` 都由它生成；导出名和类型保持上游原样，`editorial/models.ts`、
 `providers/llm.ts`、`contracts/site-config.ts` 以及 `apps/api|worker` 入口**一行未改**。文件末尾在模块加载时
-校验：ROUTES 引用的预设必须存在、备用不能与主模型同名或同 `service` 桶、预设的 model 非空、`baseUrlEnv`/
-`apiKeyEnv` 是合法环境变量名；写错在 import 时失败。`scripts/doctor.ts`（本站自有）增加模型一节：
-校验 ROUTES 与已声明步骤（含模块）一致、主备均已注册且换桶，并打印每步当前生效模型、来源与备用。
+校验：ROUTES 引用的预设必须存在、备用不能写成 `default`、不能与主模型同名或同 `service` 桶、预设的
+model 非空、`baseUrlEnv`/`apiKeyEnv` 是合法环境变量名；写错在 import 时失败（`model-failover` 用临时
+副本验证了这几类错误）。`scripts/doctor.ts`（本站自有）增加模型一节：校验 ROUTES 与已声明步骤（含模块）
+一致、主备均已注册且换桶、备用能被框架选中，并打印每步当前生效模型、来源与备用。
 
 同一轮修正 `0c9a04e2` 把 `deepseek-flash.service` 改为 `llm`、`DEFAULTS` 填满后留下的失败用例：
 `tests/setup.ts` 恢复无条件设置测试步骤环境变量（不再因 `if (!DEFAULTS[step])` 失效），并在测试进程
 里把 `deepseek-flash` 预设的网关环境变量名临时改回 `DEEPSEEK_*`（先于 `providers/llm.ts` 载入），让仍按
 `DEEPSEEK_*` 指向本地桩的既有夹具不改也能跑；`model-failover` 的熔断键/回执服务名与
 `grouping-reliability` 的服务名断言改为从 `MODELS` 推导；`alerts` 的路由影响断言计入声明的备用服务；
-`model-failover` 的 max_tokens 断言加 `reasoningTokens`；`news-value` 与 `receipts` 的预算/尝试查询
-改用 `llm` 桶（`MODELS["deepseek-flash"].service`）；`receipts` 截断用例改用仍存在的 `deepseek-flash`；
+`model-failover` 的 max_tokens 断言加 `reasoningTokens`；`news-value` 放宽预算时加入 `llm` 桶，
+`receipts` 的预算/尝试查询改用 `MODELS["deepseek-flash"].service`；`receipts` 截断用例改用仍存在的 `deepseek-flash`；
 `model-vision-routing`（上游零差异文件，唯一新增分叉点，1 行）用无 vision 的 `deepseek-v4-flash-high`
 验证“需看图步骤拒绝纯文本模型”（原来是 `deepseek-flash`，它在本站已声明 `vision: true`）。
 
@@ -1000,4 +1001,3 @@ RegPilot 的渲染器要的是内容（导语、编辑分好的区块、按阅�
 - `npm run build -w @aihot/web` **exit 0**——**必须先重建**：这次动了 `apps/web/app`，不重建会直接撞 `web-server.ts` 的新鲜度检查（`app/modules.ts is newer than the build`），看起来像测试挂了。
 - `npm run test:web` **83/83**。
 - standalone 全绿；唯一红仍是 `tests/outbound-protocol.standalone.test.ts` 的 `spawn openssl ENOENT`，同步前同样红，环境项。
-

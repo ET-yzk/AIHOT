@@ -5,6 +5,10 @@ import { pointModels, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { sql, closeDb } from "@aihot/backend/db";
 import { config } from "@aihot/backend/config";
@@ -51,6 +55,41 @@ test("every capability has a route whose model and backup are registered on diff
     assert.ok(MODELS[route.fallback], `fallback for ${key} is registered`);
     assert.equal(PRESETS[route.fallback]!.fallbackFor?.[key], route.model);
     assert.notEqual(MODELS[route.fallback]!.service, MODELS[route.model]!.service, `fallback for ${key} must use a different service bucket`);
+  }
+});
+
+test("a route typo or shared-service fallback fails when site/models.ts is imported", async () => {
+  const source = readFileSync(new URL("../site/models.ts", import.meta.url), "utf8");
+  const dir = mkdtempSync(path.join(tmpdir(), "site-models-"));
+  try {
+    const cases: Array<[name: string, pattern: RegExp, source: string]> = [
+      ["unknown fallback", /ROUTES\.prefilter\.fallback names unknown preset "no-such-model"/, source.replace('fallback: "deepseek-flash"', 'fallback: "no-such-model"')],
+      ["default fallback", /ROUTES\.prefilter\.fallback cannot be "default"/, source.replace('fallback: "deepseek-flash"', 'fallback: "default"')],
+      ["shared service", /ROUTES\.prefilter fallback deepseek-v4-flash-high shares service "deepseek"/, source.replace('fallback: "deepseek-flash"', 'fallback: "deepseek-v4-flash-high"')],
+      ["bad env name", /preset glm-5\.3-flash names an invalid environment variable "zhipu_url"/, source.replace('baseUrlEnv: "ZHIPU_BASE_URL"', 'baseUrlEnv: "zhipu_url"')],
+    ];
+    const files = cases.map(([name, , text], index) => {
+      const file = path.join(dir, `case-${index}.mts`);
+      writeFileSync(file, text);
+      return { name, url: pathToFileURL(file).href };
+    });
+    const script = `for (const { name, url } of ${JSON.stringify(files)}) {
+      try { await import(url); console.log(name + ": loaded"); }
+      catch (error) { console.log(name + ": " + error.message); }
+    }`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let errors = "";
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+    assert.equal(code, 0, errors);
+    for (const [name, pattern] of cases) {
+      const line = output.split("\n").find((entry) => entry.startsWith(`${name}: `));
+      assert.match(line ?? `${name}: (no output; ${errors})`, pattern, `${name} is rejected on import`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
