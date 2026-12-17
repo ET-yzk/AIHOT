@@ -6,10 +6,16 @@ import path from "node:path";
 import { CATEGORIES } from "@aihot/industry/taxonomy";
 import { SELECTION } from "@aihot/industry/selection";
 import { SITE } from "@aihot/site";
+import { ROUTES } from "@aihot/site/models";
+import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { MODELS } from "@aihot/backend/providers/llm";
+import { capabilities, fallbackModelFor, modelSources } from "@aihot/backend/editorial/models";
+import { installModules } from "@aihot/backend/modules";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { config, credential, modelCallsEnabled, REPO_ROOT } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
+
+installModules(SERVER_MODULES);
 
 /** The gateway limit we stay under (design §9.4): the model service must not be budgeted above it. */
 const GATEWAY_PER_MINUTE = Number(process.env.DOCTOR_GATEWAY_PER_MINUTE ?? 40);
@@ -86,7 +92,42 @@ if (!liveModelServices.length) say(false, "no model service is configured", `LLM
 const stopped = budgets.filter((b) => b.per_minute === 0 || b.per_hour === 0 || b.per_day === 0);
 if (stopped.length) note("services stopped by a zero budget", stopped.map((b) => b.service).join(", "));
 
-// ── 4. knowledge layer (stage three) ────────────────────────────────────────────────────
+// ── 4. models ───────────────────────────────────────────────────────────────────────────
+// Site routes (site/models.ts) pick each step's primary and backup; the engine resolves an admin
+// switch or environment variable over them. A typo in a step or preset name otherwise only fails
+// when that step is next called, so check every route against what this process declares.
+const declared = capabilities();
+const routeKeys = Object.keys(ROUTES);
+const missingRoutes = Object.keys(declared).filter((key) => !(key in ROUTES));
+const unknownRoutes = routeKeys.filter((key) => !(key in declared));
+say(
+  missingRoutes.length === 0 && unknownRoutes.length === 0,
+  "model routes match capabilities",
+  missingRoutes.length || unknownRoutes.length
+    ? [missingRoutes.length ? `no route: ${missingRoutes.join(", ")}` : "", unknownRoutes.length ? `unknown step: ${unknownRoutes.join(", ")}` : ""].filter(Boolean).join("; ")
+    : `${routeKeys.length} 步`,
+);
+for (const [key, route] of Object.entries(ROUTES)) {
+  const issues: string[] = [];
+  if (!(route.model in MODELS)) issues.push(`model "${route.model}" is not registered`);
+  if (route.fallback && !(route.fallback in MODELS)) issues.push(`fallback "${route.fallback}" is not registered`);
+  if (route.model in MODELS && route.fallback && route.fallback in MODELS && MODELS[route.model]!.service === MODELS[route.fallback]!.service) {
+    issues.push(`fallback shares service "${MODELS[route.model]!.service}" with primary`);
+  }
+  if (issues.length) say(false, `route ${key}`, issues.join("; "));
+}
+const modelChoices = await modelSources();
+for (const [key, step] of Object.entries(declared)) {
+  const current = modelChoices[key]!;
+  const backup = current.model in MODELS ? fallbackModelFor(key, current.model) : undefined;
+  const origin = { admin: "后台切换", env: "环境变量", default: "代码默认" }[current.source];
+  note(
+    `model ${key}`,
+    `${current.model}（${origin}）${current.invalid ? `，无效值 ${current.invalid} 已忽略` : ""}${backup ? `，备用 ${backup}` : ""}${key in ROUTES ? "" : "，未在 ROUTES 声明"}${step.vision ? "，需看图" : ""}`,
+  );
+}
+
+// ── 5. knowledge layer (stage three) ────────────────────────────────────────────────────
 // Reachability only when a peer is named: the guard refuses private addresses otherwise, and the
 // narrow allowlist is the sanctioned way in (production never opens ALLOW_PRIVATE_NETWORK_FETCH).
 const knowledgeUrl = process.env.WEKNORA_BASE_URL ?? "";
@@ -107,7 +148,7 @@ else {
   }
 }
 
-// ── 5. the switches a deploy expects ────────────────────────────────────────────────────
+// ── 6. the switches a deploy expects ────────────────────────────────────────────────────
 say(process.env.COLLECT_ENABLED !== "false", "COLLECT_ENABLED", "关掉以后信源不再抓取");
 say(modelCallsEnabled(), "MODEL_CALLS_ENABLED", "关掉以后不会有中文标题和摘要");
 note("site", `${SITE.name} · ${CATEGORIES.length} 个分类 · 首页 ${config.siteUrl}`);

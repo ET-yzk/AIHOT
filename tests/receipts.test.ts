@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { z } from "zod";
 import { closeDb, sql } from "@aihot/backend/db";
-import { chatJson } from "@aihot/backend/providers/llm";
+import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { embeddingsAvailable } from "@aihot/backend/providers/embeddings";
 import { estimatedCharge, freshTokens } from "@aihot/backend/providers/prices";
 import { assertAccepted, completeReceipt, failureKind, isArchivedReceiptResponse, ModelUnavailableError, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, pruneCompletedReceiptResponses, ReceiptArchivedError, ReceiptUnknownError, stopsBatchRun } from "@aihot/backend/providers/receipts";
@@ -207,7 +207,7 @@ test("an answer cut off at the output limit is a failed paid answer that says so
   process.env.DEEPSEEK_BASE_URL = `${cut.url}/v1`;
   try {
     await assert.rejects(
-      chatJson({ model: "deepseek-flash-think", purpose: "invariant_test", subject, promptVersion: "t1", system: "s", user: `input ${subject}`, schema: z.object({ ok: z.boolean() }) }),
+      chatJson({ model: "deepseek-flash", purpose: "invariant_test", subject, promptVersion: "t1", system: "s", user: `input ${subject}`, schema: z.object({ ok: z.boolean() }) }),
       (error: unknown) => error instanceof ModelOutputError && /finish_reason=length/.test(error.message));
     const [r] = await sql`SELECT status, error FROM receipts WHERE subject=${subject}`;
     assert.equal(r!.status, "failed");
@@ -221,13 +221,14 @@ test("an answer cut off at the output limit is a failed paid answer that says so
 test("retries of unusable answers stop at the budget, and every request sent is counted", async () => {
   answer = () => "sorry, not json";
   const subject = `budget-${tag()}`;
+  const service = MODELS["deepseek-flash"]!.service;
   // Leave room for exactly two more requests in every window.
   const [c] = await sql<{ minute: number; hour: number; day: number }[]>`
     SELECT count(*) FILTER (WHERE started_at > now() - interval '1 minute')::int AS minute,
            count(*) FILTER (WHERE started_at > now() - interval '1 hour')::int AS hour,
            count(*)::int AS day
-    FROM receipt_attempts WHERE service = 'deepseek' AND origin = 'live' AND started_at > now() - interval '1 day'`;
-  await sql`UPDATE budgets SET per_minute = ${c!.minute + 2}, per_hour = ${c!.hour + 2}, per_day = ${c!.day + 2} WHERE service = 'deepseek'`;
+    FROM receipt_attempts WHERE service = ${service} AND origin = 'live' AND started_at > now() - interval '1 day'`;
+  await sql`UPDATE budgets SET per_minute = ${c!.minute + 2}, per_hour = ${c!.hour + 2}, per_day = ${c!.day + 2} WHERE service = ${service}`;
 
   const before = provider.hits();
   const outcomes: string[] = [];
@@ -514,7 +515,7 @@ test("settled receipt payload pruning slims chat traces and archives windowed fe
   const reqJina = { service: "jina", model: null, purpose: "source_listing", subject: `jina-${tag()}`, identity: { url: "https://example.org", day: "2026-09-15" }, requestSummary: { url: "https://example.org" } };
   const reqTweet = { service: "socialdata", model: null, purpose: "x_article", subject: `tweet-${tag()}`, identity: { article: "12345" } };
   answer = () => '{"ok":true}';
-  await sql`UPDATE budgets SET per_minute = 1000, per_hour = 1000, per_day = 1000 WHERE service = 'deepseek'`;
+  await sql`UPDATE budgets SET per_minute = 1000, per_hour = 1000, per_day = 1000 WHERE service = ${MODELS["deepseek-flash"]!.service}`;
   try {
     const oldChat = await chatJson({
       model: "deepseek-flash",

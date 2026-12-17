@@ -7,7 +7,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 import { checkAlerts, collectFindings, providerStops, sendDigest } from "@aihot/backend/operations/alerts";
-import { CAPABILITIES, invalidateModelCache, modelFor, modelRoute, stepsOnService } from "@aihot/backend/editorial/models";
+import { CAPABILITIES, fallbackModelFor, invalidateModelCache, modelFor, modelRoute, stepsOnService } from "@aihot/backend/editorial/models";
 import { installModules, serverModules } from "@aihot/backend/modules";
 import { MODELS } from "@aihot/backend/providers/llm";
 import { assertAccepted, paidRequest } from "@aihot/backend/providers/receipts";
@@ -272,20 +272,21 @@ test("refusal and spent-budget alerts name the steps currently routed to the pro
     await sql`INSERT INTO budgets(service,per_minute,per_hour,per_day) VALUES(${service},0,0,3) ON CONFLICT(service) DO UPDATE SET per_day=3`;
   }
   try {
-    for (const [route, env, admin, current] of [
-      ["the site default", undefined, undefined, services[0]],
-      ["an environment choice", other, undefined, services[1]],
-      ["the admin choice over the environment", other, fallback, services[0]],
-      ["a valid environment choice over an unknown admin choice", other, "unknown-model", services[1]],
-      ["the default over an unknown environment choice", "unknown-model", undefined, services[0]],
+    for (const [route, env, admin, primary] of [
+      ["the site default", undefined, undefined, fallback],
+      ["an environment choice", other, undefined, other],
+      ["the admin choice over the environment", other, fallback, fallback],
+      ["a valid environment choice over an unknown admin choice", other, "unknown-model", other],
+      ["the default over an unknown environment choice", "unknown-model", undefined, fallback],
     ] as const) {
       if (env === undefined) delete process.env.SCORE_MODEL; else process.env.SCORE_MODEL = env;
       await sql`DELETE FROM settings WHERE key = 'models.score'`;
       if (admin) await sql`INSERT INTO settings(key,value) VALUES ('models.score', ${sql.json({ model: admin })})`;
       invalidateModelCache();
       const findings = await collectFindings();
+      const affected = new Set([primary, fallbackModelFor("score", primary)].filter((name): name is string => Boolean(name)).map((name) => MODELS[name]!.service));
       for (const service of services) for (const key of [`provider.refused.${service}`, `budget.day.${service}`]) {
-        assert.equal(findings.find((f) => f.key === key)!.impact!.includes(label), service === current, `${route}: ${key}`);
+        assert.equal(findings.find((f) => f.key === key)!.impact!.includes(label), affected.has(service), `${route}: ${key}`);
       }
     }
     installModules([...installed, { name: "alert-test", models: { alertTest: { label: "模块测试步骤（说明）", env: "ALERT_TEST_MODEL", purposes: [] } } }]);

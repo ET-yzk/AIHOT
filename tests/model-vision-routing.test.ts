@@ -16,7 +16,7 @@ test("every step takes a model that reads images; only a step that needs images 
   assert.equal(capabilityAcceptsModel(understand, MODELS["qwen3-vl-flash"]!), true);
   assert.equal(capabilityAcceptsModel(understand, MODELS["deepseek-flash"]!), true);
   assert.equal(capabilityAcceptsModel(CAPABILITIES.score, MODELS["qwen3-vl-flash"]!), true);
-  assert.equal(capabilityAcceptsModel({ ...understand, vision: true }, MODELS["deepseek-flash"]!), false);
+  assert.equal(capabilityAcceptsModel({ ...understand, vision: true }, MODELS["deepseek-v4-flash-high"]!), false);
 
   await switchModel("understand", "qwen3-vl-flash", "vision routing test", "test");
   assert.equal(await modelFor("understand"), "qwen3-vl-flash");

@@ -10,6 +10,7 @@ import { sql, closeDb } from "@aihot/backend/db";
 import { config } from "@aihot/backend/config";
 import { callTimeout, chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { CAPABILITIES } from "@aihot/backend/editorial/models";
+import { DEFAULTS, PRESETS, ROUTES } from "@aihot/site/models";
 import { BudgetExceededError, failureKind, ModelOutputError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { collectFindings } from "@aihot/backend/operations/alerts";
@@ -25,6 +26,7 @@ const primary = await stub((_hit, req) => { seen.push(req.body); return primaryA
 const backup = await stub(() => backupAnswer());
 pointModels(primary.url, ["deepseek-flash", "glm-5.3-flash"]);
 pointModels(backup.url, ["qwen3.8-flash"]);
+const PRIMARY_SERVICE = MODELS["deepseek-flash"]!.service;
 const T = tag();
 const request = (name: string) => ({
   model: "deepseek-flash", fallbackModel: "qwen3.8-flash", purpose: "summarize_article",
@@ -37,14 +39,19 @@ beforeEach(async () => {
 });
 after(async () => { await Promise.all([primary.close(), backup.close()]); await stopBoss(); await closeDb(); });
 
-// 本站的备用模型必须覆盖每一个由 qwen4-core 主模型服务的步骤；漏一个就是那个步骤永远不会回退。
-test("the site's evaluated fallback covers every capability served by the qwen4-core primary model", () => {
-  const preset = MODELS["deepseek-flash"];
-  assert.ok(preset, "fallback preset is registered");
+// 本站的每一步都在 site/models.ts 的 ROUTES 里声明主模型与备用；DEFAULTS 和 fallbackFor 由它生成，
+// 备用必须换一个 service 桶，否则主模型桶被熔断时备用也会被同样暂停。
+test("every capability has a route whose model and backup are registered on different service buckets", () => {
+  assert.deepEqual(Object.keys(ROUTES).sort(), Object.keys(CAPABILITIES).sort());
   for (const key of Object.keys(CAPABILITIES)) {
-    assert.equal(preset.fallbackFor?.[key], "qwen4-core", `fallback for ${key}`);
+    const route = ROUTES[key]!;
+    assert.ok(MODELS[route.model], `primary for ${key} is registered`);
+    assert.equal(DEFAULTS[key], route.model);
+    assert.ok(route.fallback, `fallback for ${key} is declared`);
+    assert.ok(MODELS[route.fallback], `fallback for ${key} is registered`);
+    assert.equal(PRESETS[route.fallback]!.fallbackFor?.[key], route.model);
+    assert.notEqual(MODELS[route.fallback]!.service, MODELS[route.model]!.service, `fallback for ${key} must use a different service bucket`);
   }
-  assert.notEqual(preset.service, MODELS["qwen4-core"]!.service, "fallback must use a different service bucket");
 });
 
 // 主模型在回退窗口后交给备用；备用没有下一个提供方，必须拿到完整超时，否则慢回答会被两次 30 秒一起截断。
@@ -72,7 +79,7 @@ test("LLM_UNLIMITED_MAX_TOKENS omits max_tokens and records it in the receipt", 
     seen.length = 0;
     await chatJson({ ...request("capped"), maxTokens: 1200 });
     const capped = JSON.parse(seen[0]!) as Record<string, unknown>;
-    assert.equal(capped.max_tokens, 1200);
+    assert.equal(capped.max_tokens, 1200 + (MODELS["deepseek-flash"]!.reasoningTokens ?? 0));
   } finally {
     config.llmUnlimitedMaxTokens = before;
   }
@@ -96,13 +103,13 @@ test("ten consecutive failures within five minutes stop primary calls across ste
   const before = primary.hits();
   for (let i = 0; i < 9; i++) await chatJson(request(`trip-${i}`));
   assert.equal(primary.hits(), before + 9);
-  assert.equal((await sql`SELECT value FROM settings WHERE key='model.circuit.deepseek'`)[0]!.value.openUntil, 0);
+  assert.equal((await sql`SELECT value FROM settings WHERE key=${`model.circuit.${PRIMARY_SERVICE}`}`)[0]!.value.openUntil, 0);
   await chatJson(request("trip-9"));
   const calls = primary.hits();
   const grouped = await chatJson({ ...request("group-during-outage"), purpose: "group_signal" });
   assert.equal(grouped.model, "qwen3.8-flash");
   assert.equal(primary.hits(), calls);
-  assert.equal((await sql`SELECT 1 FROM receipts WHERE subject = ${request("group-during-outage").subject} AND service = 'deepseek'`).length, 0,
+  assert.equal((await sql`SELECT 1 FROM receipts WHERE subject = ${request("group-during-outage").subject} AND service = ${PRIMARY_SERVICE}`).length, 0,
     "an open circuit does not reserve budget or record an unsent attempt");
   const source = `import {z} from 'zod'; import {chatJson} from '@aihot/backend/providers/llm'; import {closeDb} from '@aihot/backend/db'; const r=await chatJson({...${JSON.stringify({ ...request("restart"), schema: undefined })},schema:z.object({value:z.string()})}); console.log(r.model); await closeDb();`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -111,7 +118,7 @@ test("ten consecutive failures within five minutes stop primary calls across ste
   assert.equal(await new Promise(resolve => child.on("exit", resolve)), 0, errors);
   assert.match(output, /qwen3\.8-flash/);
   assert.equal(primary.hits(), calls);
-  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() - 1)}) WHERE key = 'model.circuit.deepseek'`;
+  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() - 1)}) WHERE key = ${`model.circuit.${PRIMARY_SERVICE}`}`;
   let release!: () => void; let started!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
   const entered = new Promise<void>(resolve => { started = resolve; });
@@ -131,7 +138,7 @@ test("ten consecutive failures within five minutes stop primary calls across ste
 test("a failed recovery probe opens the circuit again without a new batch of primary attempts", async () => {
   primaryAnswer = () => new Reply(503, { error: "overloaded" });
   for (let i = 0; i < 10; i++) await chatJson(request(`reopen-${i}`));
-  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() - 1)}) WHERE key = 'model.circuit.deepseek'`;
+  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() - 1)}) WHERE key = ${`model.circuit.${PRIMARY_SERVICE}`}`;
   const calls = primary.hits();
   await chatJson(request("failed-probe")); await chatJson(request("after-failed-probe"));
   assert.equal(primary.hits(), calls + 1);
@@ -142,7 +149,7 @@ test("a timed-out primary keeps its unknown receipt after the backup succeeds, a
   primaryAnswer = () => new Promise(() => {});
   const result = await chatJson({ ...request("timeout"), timeoutMs: 300 });
   assert.equal(result.model, "qwen3.8-flash");
-  const [original] = await sql`SELECT id, status, request, cost FROM receipts WHERE subject = ${request("timeout").subject} AND service = 'deepseek'`;
+  const [original] = await sql`SELECT id, status, request, cost FROM receipts WHERE subject = ${request("timeout").subject} AND service = ${PRIMARY_SERVICE}`;
   assert.equal(original!.status, "unknown"); assert.equal(original!.cost, null);
   assert.equal(original!.request.fallbackReceiptId, result.receiptId);
   await sql`UPDATE receipts SET updated_at = now() - interval '31 minutes' WHERE id = ${original!.id}`;
@@ -171,10 +178,10 @@ test("input rejection, unusable output and a stopped budget do not switch provid
   await assert.rejects(chatJson(request("bad-input")), /400/);
   primaryAnswer = () => ({ choices: [{ message: { content: "broken" } }] });
   await assert.rejects(chatJson(request("bad-output")), ModelOutputError);
-  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() + 300_000)}) WHERE key = 'model.circuit.deepseek'`;
-  await sql`UPDATE budgets SET per_day = 0 WHERE service = 'deepseek'`;
+  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() + 300_000)}) WHERE key = ${`model.circuit.${PRIMARY_SERVICE}`}`;
+  await sql`UPDATE budgets SET per_day = 0 WHERE service = ${PRIMARY_SERVICE}`;
   try { await assert.rejects(chatJson(request("budget")), BudgetExceededError); }
-  finally { await sql`UPDATE budgets SET per_day = 30000 WHERE service = 'deepseek'`; }
+  finally { await sql`UPDATE budgets SET per_day = 30000 WHERE service = ${PRIMARY_SERVICE}`; }
   assert.equal(backup.hits(), calls);
 });
 

@@ -153,7 +153,8 @@ test("primary timeout continues through the backup; two timeouts wait for releas
   try { assert.equal((await groupArticle(continuedId)).verdict, "same-fact"); }
   finally { globalThis.fetch = realFetch; }
   const paid = await sql`SELECT service,status FROM receipts WHERE purpose='group_article' AND subject=${`article:${continuedId}`} ORDER BY id`;
-  assert.deepEqual(paid.map(r => [r.service,r.status]), [["deepseek","unknown"],["zhipu","completed"]]);
+  assert.deepEqual(paid.map(r => r.status), ["unknown","completed"]);
+  assert.equal(new Set(paid.map(r => r.service)).size, 2, "primary and backup use different service buckets");
   const hits = provider.hits();
   await groupArticle(continuedId);
   assert.equal(provider.hits(), hits, "the completed identity is not judged again after primary recovery");

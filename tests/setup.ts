@@ -7,7 +7,15 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import { beijingAt } from "@aihot/contracts/time";
 import { EDITION_TIMES } from "@aihot/site";
-import { DEFAULTS, PRESETS } from "@aihot/site/models";
+import { PRESETS } from "@aihot/site/models";
+
+// 本站把 deepseek-flash 预设的网关改成 LLM_*，但不少测试夹具仍按预设原来的 DEEPSEEK_* 指向本地桩。
+// 在测试进程里把它的环境变量名改回 DEEPSEEK_*（必须在后端 providers/llm.ts 载入前执行，setup 是
+// 这些测试的第一个 import）；生产配置不受影响。pointModels 同时写原变量名，让不载入 setup 的
+// 子进程（eval 脚本、worker）仍按站点配置的 LLM_* 连到同一个桩。
+const SITE_ENV_NAMES = Object.fromEntries(Object.entries(PRESETS).map(([name, preset]) => [name, { baseUrlEnv: preset.baseUrlEnv, apiKeyEnv: preset.apiKeyEnv }]));
+PRESETS["deepseek-flash"]!.baseUrlEnv = "DEEPSEEK_BASE_URL";
+PRESETS["deepseek-flash"]!.apiKeyEnv = "DEEPSEEK_API_KEY";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset").pathname.slice(1);
 if (!/_(test|ci)$/.test(database)) {
@@ -25,15 +33,15 @@ process.env.LOG_LEVEL ??= "error";
 process.env.MODEL_CALLS_ENABLED ??= "true";
 process.env.COLLECT_ENABLED ??= "true";
 // The tests were written against named model presets, one per step (each provider is pointed at a
-// local stub by the test that needs it). A step the site leaves on the `default` model gets its
-// preset here; tests/default-model.test.ts covers the default.
+// local stub by the test that needs it). Point every step at its test preset, whatever the site's
+// own defaults are; tests/default-model.test.ts overrides them to cover the `default` model.
 const STEP_MODELS: Record<string, [env: string, model: string]> = {
   prefilter: ["PREFILTER_MODEL", "qwen3.7-flash"], score: ["SCORE_MODEL", "glm-5.3-flash-selection"], understand: ["UNDERSTAND_MODEL", "glm-5.3-flash"],
   summarize: ["SUMMARIZE_MODEL", "deepseek-flash"], structure: ["STRUCTURE_MODEL", "deepseek-flash"], group: ["GROUP_MODEL", "deepseek-flash"],
   groupReview: ["GROUP_REVIEW_MODEL", "mimo-v2.6-flash"], digest: ["DIGEST_MODEL", "deepseek-flash"], report: ["REPORT_MODEL", "deepseek-flash"],
   translate: ["TRANSLATE_MODEL", "deepseek-flash"], wording: ["WORDING_MODEL", "deepseek-flash"], feedback: ["FEEDBACK_MODEL", "qwen3.7-flash"],
 };
-for (const [step, [env, model]] of Object.entries(STEP_MODELS)) if (!DEFAULTS[step]) process.env[env] ??= model;
+for (const [, [env, model]] of Object.entries(STEP_MODELS)) process.env[env] ??= model;
 
 /**
  * Sends the calls of the named model presets to a stub: sets each one's address and key variables, which
@@ -45,6 +53,11 @@ export function pointModels(url: string, models = ["qwen3.7-flash", "glm-5.3-fla
     if (!preset) throw new Error(`the site has no model preset ${name}`);
     env[preset.baseUrlEnv] = `${url}/v1`;
     env[preset.apiKeyEnv] = "test-key";
+    const site = SITE_ENV_NAMES[name];
+    if (site && site.baseUrlEnv !== preset.baseUrlEnv) {
+      env[site.baseUrlEnv] = `${url}/v1`;
+      env[site.apiKeyEnv] = "test-key";
+    }
   }
 }
 
