@@ -9,6 +9,26 @@
 
 ---
 
+## 2026-12-17 · 模型配置收敛：站点主备只写一处（不改上游引擎）
+
+`site/models.ts` 原来把每步主模型写在 `DEFAULTS`（12 行 qwen4-core），又把同样的主备关系手写在
+`deepseek-flash.fallbackFor`（12 行）。现在只在 `site/models.ts` 里写 `ROUTES`（步骤 → 主模型/备用），
+导出的 `DEFAULTS` 和 `PRESETS[*].fallbackFor` 都由它生成；导出名和类型保持上游原样，`editorial/models.ts`、
+`providers/llm.ts`、`contracts/site-config.ts` 以及 `apps/api|worker` 入口**一行未改**。文件末尾在模块加载时
+校验：ROUTES 引用的预设必须存在、备用不能与主模型同名或同 `service` 桶、预设的 model 非空、`baseUrlEnv`/
+`apiKeyEnv` 是合法环境变量名；写错在 import 时失败。`scripts/doctor.ts`（本站自有）增加模型一节：
+校验 ROUTES 与已声明步骤（含模块）一致、主备均已注册且换桶，并打印每步当前生效模型、来源与备用。
+
+同一轮修正 `0c9a04e2` 把 `deepseek-flash.service` 改为 `llm`、`DEFAULTS` 填满后留下的失败用例：
+`tests/setup.ts` 恢复无条件设置测试步骤环境变量（不再因 `if (!DEFAULTS[step])` 失效），并在测试进程
+里把 `deepseek-flash` 预设的网关环境变量名临时改回 `DEEPSEEK_*`（先于 `providers/llm.ts` 载入），让仍按
+`DEEPSEEK_*` 指向本地桩的既有夹具不改也能跑；`model-failover` 的熔断键/回执服务名与
+`grouping-reliability` 的服务名断言改为从 `MODELS` 推导；`alerts` 的路由影响断言计入声明的备用服务；
+`model-failover` 的 max_tokens 断言加 `reasoningTokens`；`news-value` 与 `receipts` 的预算/尝试查询
+改用 `llm` 桶（`MODELS["deepseek-flash"].service`）；`receipts` 截断用例改用仍存在的 `deepseek-flash`；
+`model-vision-routing`（上游零差异文件，唯一新增分叉点，1 行）用无 vision 的 `deepseek-v4-flash-high`
+验证“需看图步骤拒绝纯文本模型”（原来是 `deepseek-flash`，它在本站已声明 `vision: true`）。
+
 ## 2026-12-15 · 第十二次合并：上游 `34f6e90`（CG-UF 归组重写、单进程 Web/API、移除 admin、飞书报告、L0 快照）
 
 上游 92 个提交、424 个文件（+38823/−11380），48 个冲突文件（5 个删除/修改、43 个双方修改）。基线
