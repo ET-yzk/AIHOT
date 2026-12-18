@@ -79,7 +79,8 @@ function value(field: SourceTableField) {
   if (field.group === "原文") {
     return (
       <a href={field.value} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-        打开原文 ↗
+        打开原文
+        <IconExternal size={12} className="shrink-0" />
       </a>
     );
   }
@@ -182,16 +183,15 @@ export default function SourceTableDetailPage() {
             <LifecycleBadge value={data.lifecycle} />
             <NeutralBadge value={data.certType} />
             <span>{data.region ?? "—"}</span>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
             {origin?.value ? (
               <a
                 href={origin.value as string}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-ui-caption-lg text-ink-2 hover:border-accent hover:text-accent"
+                className="inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2 text-ui-caption-sm font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
               >
-                打开原文 ↗
+                打开原文
+                <IconExternal size={11} className="shrink-0" />
               </a>
             ) : null}
           </div>

@@ -521,7 +521,14 @@ test("the basic detail tab shows identity, the interpretation block and folded m
   ]);
   assert.equal(tabs.filter((_, el) => $(el).text().trim() === "基本信息").attr("aria-current"), "page");
 
-  assert.ok(linkHrefs($, "打开原文 ↗").includes("https://example.org/gb-dms-001"));
+  const originLink = $('header a[href="https://example.org/gb-dms-001"]');
+  assert.equal(originLink.length, 1);
+  assert.equal(originLink.text().trim(), "打开原文", "the origin link replaces the text arrow with the external-link icon");
+  assert.equal(originLink.find("svg").length, 1);
+  assert.match(originLink.attr("class") ?? "", /h-\[18px\]/, "the origin link matches the badges' height");
+  const badgeRow = originLink.parent();
+  assert.ok(badgeRow.text().includes("正式发布") && badgeRow.text().includes("推荐性") && badgeRow.text().includes("中国"), "the origin link sits in the badges row");
+  assert.ok(!text.includes("打开原文 ↗"), "no text arrow remains for the origin link");
   assert.ok(text.includes("核心摘要"));
   assert.ok(text.includes("规定驾驶员监测系统的技术要求与试验方法。"));
   assert.ok(text.includes("影响评估"));
