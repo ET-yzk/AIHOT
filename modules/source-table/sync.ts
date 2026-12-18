@@ -1,11 +1,12 @@
 // Feishu 多维表格「信源表_v2.0」→ Postgres 的入站镜像 (docs/implement/source-table/03-实现方案.md §3).
-// The module's only file that makes an external request: pages and /api/site/source-table read
-// source_table_rows and never call Feishu. A run either replaces every row or changes nothing.
+// 页面和 /api/site/source-table 只读数据库，不请求飞书；只有本文件（表同步）和 interpretations.ts
+// （解读文档快照）会发出外部请求。A table run either replaces every row or changes nothing.
 import { beijingDate } from "@aihot/contracts/time";
 import { config, credential } from "@aihot/backend/config";
 import { sql } from "@aihot/backend/db";
+import { FEISHU_API, tenantToken } from "./feishu.ts";
+import { collectDocUrls, syncInterpretationDocs } from "./interpretations.ts";
 
-const FEISHU_API = "https://open.feishu.cn/open-apis";
 const PAGE_SIZE = 500;
 /** A full table is 104 rows; anything past this means the id points at something else. */
 const MAX_ROWS = 5000;
@@ -64,6 +65,8 @@ export interface SourceTableRow {
   subscriptionState: string | null;
   interpretationState: string | null;
   owners: string[];
+  regulationInterpretationUrl: string | null;
+  businessInterpretationUrl: string | null;
   summary: string | null;
   impact: string | null;
   sourceT1: string | null;
@@ -126,28 +129,6 @@ interface FeishuListResponse {
   code: number;
   msg?: string;
   data?: { items?: FeishuRecord[]; has_more?: boolean; page_token?: string };
-}
-
-let tokenCache: { token: string; expires: number } | null = null;
-
-/**
- * The site uses one Feishu app for messaging, reader login and the table read; a deployment that
- * configures only the login pair reads the table with it (same app, same tenant token).
- */
-async function tenantToken(): Promise<string> {
-  if (tokenCache && tokenCache.expires > Date.now() + 60_000) return tokenCache.token;
-  const appId = credential("integrations", "FEISHU_APP_ID") ?? credential("integrations", "FEISHU_LOGIN_APP_ID");
-  const appSecret = credential("integrations", "FEISHU_APP_SECRET") ?? credential("integrations", "FEISHU_LOGIN_APP_SECRET");
-  if (!appId || !appSecret) throw new Error("FEISHU_APP_ID / FEISHU_APP_SECRET 未配置");
-  const res = await fetch(`${FEISHU_API}/auth/v3/tenant_access_token/internal`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
-  });
-  const json = (await res.json()) as { code: number; msg?: string; tenant_access_token?: string; expire?: number };
-  if (json.code !== 0 || !json.tenant_access_token) throw new Error(`飞书取 token 失败：${json.msg ?? json.code}`);
-  tokenCache = { token: json.tenant_access_token, expires: Date.now() + (json.expire ?? 3600) * 1000 };
-  return tokenCache.token;
 }
 
 async function fetchRecords(token: string, appToken: string, tableId: string): Promise<FeishuRecord[]> {
@@ -213,30 +194,77 @@ function dayOf(value: unknown): string | null {
   return null;
 }
 
-/** 超链接字段带 link；早期手填的纯 Markdown 才需要解析（104 条实测都有 link）。 */
-function urlOf(value: unknown): string | null {
-  if (Array.isArray(value) && value.length > 0) {
-    const first = value[0] as { link?: unknown; text?: unknown };
-    if (first && typeof first === "object" && typeof first.link === "string" && first.link.trim() !== "") return first.link.trim();
-    const text = textOf(value);
-    if (text) return urlFromText(text);
+/** 只接受去空白后的 http/https 地址；其他 scheme、空值都按没有链接处理。 */
+function httpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? trimmed : null;
+  } catch {
     return null;
   }
-  const text = textOf(value) ?? selectOf(value);
-  return text ? urlFromText(text) : null;
 }
 
 function urlFromText(text: string): string | null {
   const markdown = /\[([^\]]*)\]\(([^)\s]+)\)/.exec(text);
-  if (markdown) return markdown[2];
-  const bare = /https?:\/\/[^\s)]+/.exec(text);
-  return bare ? bare[0] : null;
+  if (markdown) return httpUrl(markdown[2]!.replace(/[.,;:!?。，；：！？]+$/, ""));
+  const bare = /https?:\/\/[^\s<>"']+/i.exec(text);
+  return bare ? httpUrl(bare[0].replace(/[.,;:!?。，；：！？]+$/, "")) : null;
+}
+
+/**
+ * 飞书的链接列可能在导出/手填后长成多种形状：链接对象 { link }、链接对象数组、富文本数组、
+ * Markdown 或裸 URL。统一取出第一个合法的 http/https 地址；形态不合法按空处理，不让整行丢失。
+ */
+function linkUrl(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    return /^https?:\/\//i.test(trimmed) ? httpUrl(trimmed) : urlFromText(trimmed);
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === "string") {
+        const found = linkUrl(item);
+        if (found) return found;
+        continue;
+      }
+      if (!item || typeof item !== "object") continue;
+      const record = item as { link?: unknown; text?: unknown; url?: unknown };
+      if (typeof record.link === "string") {
+        const found = httpUrl(record.link);
+        if (found) return found;
+      }
+      if (typeof record.url === "string") {
+        const found = httpUrl(record.url);
+        if (found) return found;
+      }
+      if (typeof record.text === "string") {
+        const found = urlFromText(record.text);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    const record = value as { link?: unknown; text?: unknown; url?: unknown };
+    if (typeof record.link === "string") return httpUrl(record.link);
+    if (typeof record.url === "string") return httpUrl(record.url);
+    if (typeof record.text === "string") return linkUrl(record.text);
+  }
+  return null;
 }
 
 function personNames(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const names = value
-    .map((person) => (person && typeof person === "object" ? String((person as { name?: unknown }).name ?? (person as { en_name?: unknown }).en_name ?? "") : ""))
+    .map((person) => {
+      if (typeof person === "string") return person;
+      if (!person || typeof person !== "object") return "";
+      const record = person as { name?: unknown; en_name?: unknown };
+      return String(record.name ?? record.en_name ?? "");
+    })
     .map((s) => s.trim())
     .filter(Boolean);
   return [...new Set(names)];
@@ -287,14 +315,16 @@ export function mapRecord(record: FeishuRecord, taken = new Set<string>()): Sour
     effectiveOn: dayOf(f["实施日期"]),
     commentDeadline: dayOf(f["征求意见截止日期"]),
     reportDeadline: dayOf(f["报批稿截止日期"]),
-    originUrl: urlOf(f["原文链接"]),
+    originUrl: linkUrl(f["原文链接"]),
     archivedState: selectOf(f["原文入库"]),
     originMode: selectOf(f["原文获取方式"]),
     corroboration: selectOf(f["印证状态"]),
     corroborationPolicy: textOf(f["印证策略"]),
     subscriptionState: selectOf(f["订阅状态"]),
     interpretationState: selectOf(f["解读状态"]),
-    owners: personNames(f["认领人"]),
+    owners: personNames(f["负责人"]),
+    regulationInterpretationUrl: linkUrl(f["法规解读链接"]),
+    businessInterpretationUrl: linkUrl(f["业务解读链接"]),
     summary: textOf(f["核心摘要"]),
     impact: textOf(f["影响评估"]),
     sourceT1: textOf(f["信源T1-官方"]),
@@ -324,7 +354,8 @@ const COLUMNS = [
   "record_id", "slug", "code", "title", "region", "lifecycle", "business_categories", "product_functions",
   "cert_type", "publish_org", "apply_countries", "vehicle_types", "vehicle_class", "published_on", "revised_on", "effective_on",
   "comment_deadline", "report_deadline", "origin_url", "archived_state", "origin_mode", "corroboration",
-  "corroboration_policy", "subscription_state", "interpretation_state", "owners", "summary", "impact",
+  "corroboration_policy", "subscription_state", "interpretation_state", "owners",
+  "regulation_interpretation_url", "business_interpretation_url", "summary", "impact",
   "source_t1", "source_t2", "source_t3", "checked_on", "created_on", "updated_on", "raw",
 ] as const;
 
@@ -336,9 +367,20 @@ const COLUMNS = [
 export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK_KEY}))`;
-    const before = await tx<{ record_id: string }[]>`SELECT record_id FROM source_table_rows`;
+    const before = await tx<{ record_id: string; slug: string }[]>`SELECT record_id, slug FROM source_table_rows`;
     const oldIds = new Set(before.map((r) => r.record_id));
+    const oldSlugs = new Map(before.map((r) => [r.record_id, r.slug]));
     const newIds = new Set(rows.map((r) => r.recordId));
+    // 同一条记录 slug 变了：旧地址留作别名，跳到它现在的 slug。与整表替换同一事务。
+    for (const row of rows) {
+      const oldSlug = oldSlugs.get(row.recordId);
+      if (oldSlug && oldSlug !== row.slug) {
+        await tx`
+          INSERT INTO source_table_slug_aliases (slug, record_id)
+          VALUES (${oldSlug}, ${row.recordId})
+          ON CONFLICT (slug) DO UPDATE SET record_id = EXCLUDED.record_id`;
+      }
+    }
     await tx`DELETE FROM source_table_rows`;
     for (const row of rows) {
       await tx`
@@ -349,7 +391,8 @@ export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
           ${row.applyCountries}, ${row.vehicleTypes}, ${row.vehicleClass}, ${row.publishedOn}, ${row.revisedOn}, ${row.effectiveOn},
           ${row.commentDeadline}, ${row.reportDeadline}, ${row.originUrl}, ${row.archivedState}, ${row.originMode},
           ${row.corroboration}, ${row.corroborationPolicy}, ${row.subscriptionState}, ${row.interpretationState},
-          ${row.owners}, ${row.summary}, ${row.impact}, ${row.sourceT1}, ${row.sourceT2}, ${row.sourceT3},
+          ${row.owners}, ${row.regulationInterpretationUrl}, ${row.businessInterpretationUrl},
+          ${row.summary}, ${row.impact}, ${row.sourceT1}, ${row.sourceT2}, ${row.sourceT3},
           ${row.checkedOn}, ${row.createdOn}, ${row.updatedOn}, ${tx.json(row.raw as never)}
         )`;
     }
@@ -418,7 +461,7 @@ export async function syncSourceTable(): Promise<SourceTableWatermark> {
     if (records.length === 0) throw new Error("飞书返回 0 条记录，已放弃写入（避免清空本地镜像）");
     const rows = mapRecords(records);
     const diff = await writeRows(rows);
-    return saveWatermark({
+    const watermark = await saveWatermark({
       status: "ok",
       at,
       lastOkAt: at,
@@ -427,6 +470,13 @@ export async function syncSourceTable(): Promise<SourceTableWatermark> {
       error: null,
       runs: [{ at, ok: true, rows: rows.length }, ...previous.runs].slice(0, RUNS_KEPT),
     });
+    // 表行已提交后再抓解读文档；单份文档失败只记在 source_table_docs，不影响本次表同步结果。
+    try {
+      await syncInterpretationDocs(collectDocUrls(rows));
+    } catch {
+      // 表镜像已经写好；文档快照留到下一轮或手工修复后再更新。
+    }
+    return watermark;
   } catch (error) {
     return fail(message(error));
   }

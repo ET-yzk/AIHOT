@@ -1,19 +1,58 @@
-import { Link, useLoaderData } from "react-router";
+import { useEffect, useRef } from "react";
+import { Link, redirect, useLoaderData } from "react-router";
+import { IconExternal } from "../../../apps/web/app/components/icons";
 import type { Screen } from "../../../apps/web/app/components/shell/screens";
+import { EmptyState } from "../../../apps/web/app/components/ui/Page";
+import { PillTabs } from "../../../apps/web/app/components/ui/Tabs";
+import { ArticleBody } from "../../../apps/web/app/features/item/ArticleBody";
 import { cachedPage, loadOr404, pageHeaders } from "../../../apps/web/app/lib/api.server";
 import { pageMeta } from "../../../apps/web/app/lib/seo";
-import type { SourceTableDetail, SourceTableField } from "../read.ts";
-import { FieldRow, LifecycleBadge, NeutralBadge, SyncBand, TagList, dateText } from "./parts.tsx";
+import type { InterpretationContent, SourceTableDetail, SourceTableField } from "../read.ts";
+import {
+  FieldRow,
+  InterpretationBadge,
+  LifecycleBadge,
+  NeutralBadge,
+  SyncBand,
+  TagList,
+  dateText,
+  fmtInstant,
+  interpretationHref,
+  ownersText,
+} from "./parts.tsx";
 
 export const handle: Screen = { tab: "featured", name: "法规信源" };
 export { pageHeaders as headers };
 
-export async function loader({ params, request }: { params: { slug?: string }; request: Request }) {
-  const data = await loadOr404<SourceTableDetail>(`/api/site/source-table/${encodeURIComponent(params.slug ?? "")}`, { signal: request.signal });
-  return cachedPage(60, { data });
+type DetailTab = "basic" | "regulation" | "business";
+
+interface DetailLoaderData {
+  data: SourceTableDetail;
+  tab: DetailTab;
+  interpretation: InterpretationContent | null;
 }
 
-export function meta({ loaderData }: { loaderData?: { data: SourceTableDetail } }) {
+export async function loader({ params, request }: { params: { slug?: string }; request: Request }) {
+  const url = new URL(request.url);
+  const slug = params.slug ?? "";
+  const data = await loadOr404<SourceTableDetail>(`/api/site/source-table/${encodeURIComponent(slug)}`, { signal: request.signal });
+  if (data.slug !== slug) {
+    const search = url.searchParams.toString();
+    throw redirect(`/sources/${encodeURIComponent(data.slug)}${search ? `?${search}` : ""}`);
+  }
+  const tabParam = url.searchParams.get("tab");
+  const tab: DetailTab = tabParam === "regulation" || tabParam === "business" ? tabParam : "basic";
+  let interpretation: InterpretationContent | null = null;
+  if (tab !== "basic") {
+    interpretation = await loadOr404<InterpretationContent>(
+      `/api/site/source-table/${encodeURIComponent(data.slug)}/interpretation/${tab}`,
+      { signal: request.signal },
+    );
+  }
+  return cachedPage(60, { data, tab, interpretation });
+}
+
+export function meta({ loaderData }: { loaderData?: DetailLoaderData }) {
   const row = loaderData?.data;
   const summary = row?.fields.find((field) => field.label === "核心摘要")?.value;
   return pageMeta({
@@ -47,8 +86,74 @@ function value(field: SourceTableField) {
   return <span className="whitespace-pre-line">{field.value}</span>;
 }
 
+function InterpretationLinks({ url, title }: { url: string | null; title: string | null }) {
+  if (!url) return <span className="text-ink-4">—</span>;
+  const label = title && title.trim() !== "" ? title.trim() : "打开飞书文档";
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`${label}（打开飞书原文）`}
+      className="inline-flex max-w-full items-start gap-1 text-accent hover:underline"
+    >
+      <span className="min-w-0 break-words">{label}</span>
+      <IconExternal size={12} className="mt-1 shrink-0" />
+    </a>
+  );
+}
+
+function ReadingInfoBar({
+  state,
+  owners,
+  content,
+  showLink,
+}: {
+  state: string | null;
+  owners: string[];
+  content: InterpretationContent | null;
+  showLink: boolean;
+}) {
+  const ready = content?.state === "ready";
+  return (
+    <div className="rounded-tile border border-line bg-surface px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-caption-lg text-ink-3">
+          <InterpretationBadge state={state} showEmpty />
+          <span>负责人：{ownersText(owners)}</span>
+          {ready && content?.syncedAt ? <span className="num">内容同步于 {fmtInstant(content.syncedAt)}</span> : null}
+        </div>
+        {showLink && content?.sourceUrl ? (
+          <a
+            href={content.sourceUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-9 items-center rounded-control bg-accent px-3.5 text-ui-label text-accent-contrast transition-colors hover:bg-accent-ink"
+          >
+            打开飞书原文 ↗
+          </a>
+        ) : null}
+      </div>
+      {ready && content?.stale && content.syncedAt ? (
+        <p className="mt-2 rounded-tile bg-amber-soft px-2.5 py-1.5 text-ui-caption-lg text-amber-ink">
+          当前为 {fmtInstant(content.syncedAt)} 同步的版本，最新修订暂未同步。
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function SourceTableDetailPage() {
-  const { data } = useLoaderData<{ data: SourceTableDetail }>();
+  const { data, tab, interpretation } = useLoaderData<DetailLoaderData>();
+  const readingScroll = useRef<HTMLDivElement>(null);
+  const reading = tab !== "basic";
+
+  useEffect(() => {
+    if (!reading) return;
+    readingScroll.current?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
+  }, [tab, data.slug, reading]);
+
   const body = GROUP_ORDER.map(({ group, title }) => ({ title, fields: data.fields.filter((f) => f.group === group && !f.meta) })).filter((s) => s.fields.length > 0);
   const summary = data.fields.find((f) => f.label === "核心摘要");
   const impact = data.fields.find((f) => f.label === "影响评估");
@@ -56,99 +161,197 @@ export default function SourceTableDetailPage() {
   const lifecycle = data.fields.find((f) => f.label === "生命周期阶段");
   const meta = data.fields.filter((f) => f.meta);
   const origin = data.fields.find((f) => f.label === "原文链接");
+  const base = `/sources/${encodeURIComponent(data.slug)}`;
+  const tabs = [
+    { key: "basic", label: "基本信息", to: base },
+    { key: "regulation", label: "法规解读", to: `${base}?tab=regulation` },
+    { key: "business", label: "业务解读", to: `${base}?tab=business` },
+  ];
+  const otherKind = tab === "regulation" ? "business" : "regulation";
+  const otherLabel = otherKind === "regulation" ? "法规解读" : "业务解读";
 
   return (
-    <article className="pb-6">
-      <Link to="/sources" className="inline-flex items-center gap-1 text-ui-caption-lg text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
+    <article className={`pb-2 lg:-mb-[4rem] lg:pb-0 ${reading ? "lg:flex lg:h-[calc(100dvh-2rem)] lg:flex-col" : ""}`}>
+      <div className={reading ? "shrink-0" : ""}>
+        <Link to="/sources" className="inline-flex items-center gap-1 text-ui-caption-lg text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
 
-      <header className="mt-3">
-        <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
-        <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">
-          <LifecycleBadge value={data.lifecycle} />
-          <NeutralBadge value={data.certType} />
-          <span>{data.region ?? "—"}</span>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {origin?.value ? (
-            <a href={origin.value as string} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-ui-caption-lg text-ink-2 hover:border-accent hover:text-accent">
-              打开原文 ↗
-            </a>
-          ) : null}
-        </div>
-      </header>
-
-      <section className="mt-6">
-        <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">摘要与影响</h2>
-        <p className="mt-3 text-ui-body leading-[1.8] text-ink-2">{summary?.value ?? <span className="text-ink-4">—</span>}</p>
-        {impact?.value ? (
-          <div className="mt-4 border-l-2 border-accent pl-3">
-            <p className="text-ui-caption tracking-[0.04em] text-ink-4">对我们意味着什么</p>
-            <p className="mt-1 text-ui-body-sm leading-[1.75] text-ink-2">{impact.value}</p>
+        <header className="mt-3">
+          <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
+          <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">
+            <LifecycleBadge value={data.lifecycle} />
+            <NeutralBadge value={data.certType} />
+            <span>{data.region ?? "—"}</span>
           </div>
-        ) : null}
-      </section>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {origin?.value ? (
+              <a
+                href={origin.value as string}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-ui-caption-lg text-ink-2 hover:border-accent hover:text-accent"
+              >
+                打开原文 ↗
+              </a>
+            ) : null}
+          </div>
+        </header>
 
-      <section className="mt-7">
-        <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">关键日期</h2>
-        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {dates.map((field) => (
-            <div key={field.label} className="rounded-tile border border-line bg-surface px-3 py-2">
-              <dt className="text-ui-caption-md text-ink-4">{field.label}</dt>
-              <dd className="num mt-1 text-ui-label text-ink-2">{dateText(Array.isArray(field.value) ? null : field.value)}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="mt-3 flex items-center gap-2 text-ui-caption-lg text-ink-3">
-          <span className="text-ink-4">生命周期阶段</span>
-          <LifecycleBadge value={lifecycle?.value as string | null} />
+        <div className="mt-5">
+          <PillTabs items={tabs} active={tab} layoutId="source-detail-tab" label="法规详情" size="md" />
         </div>
-      </section>
+      </div>
 
-      {body
-        .filter((section) => section.title !== "摘要与影响" && section.title !== "关键日期")
-        .map((section) => (
-          <section key={section.title} className="mt-7">
-            <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">{section.title}</h2>
-            <dl className="mt-2">
-              {section.fields.map((field) => (
-                <FieldRow key={field.label} label={field.label}>{value(field)}</FieldRow>
+      {tab === "basic" ? (
+        <>
+          <section className="mt-6">
+            <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">摘要与影响</h2>
+            <p className="mt-3 text-ui-body leading-[1.8] text-ink-2">{summary?.value ?? <span className="text-ink-4">—</span>}</p>
+            {impact?.value ? (
+              <div className="mt-4 border-l-2 border-accent pl-3">
+                <p className="text-ui-caption tracking-[0.04em] text-ink-4">对我们意味着什么</p>
+                <p className="mt-1 text-ui-body-sm leading-[1.75] text-ink-2">{impact.value}</p>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="mt-7">
+            <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">关键日期</h2>
+            <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {dates.map((field) => (
+                <div key={field.label} className="rounded-tile border border-line bg-surface px-3 py-2">
+                  <dt className="text-ui-caption-md text-ink-4">{field.label}</dt>
+                  <dd className="num mt-1 text-ui-label text-ink-2">{dateText(Array.isArray(field.value) ? null : field.value)}</dd>
+                </div>
               ))}
             </dl>
+            <div className="mt-3 flex items-center gap-2 text-ui-caption-lg text-ink-3">
+              <span className="text-ink-4">生命周期阶段</span>
+              <LifecycleBadge value={lifecycle?.value as string | null} />
+            </div>
           </section>
-        ))}
 
-      <details className="mt-7 rounded-card border border-line bg-surface px-3 py-2">
-        <summary className="cursor-pointer text-ui-caption-lg text-ink-3 marker:text-ink-4">元数据 · 信源与维护信息</summary>
-        <div className="mt-2">
-          {(["信源与印证", "维护记录"] as const).map((group) => {
-            const rows = meta.filter((f) => f.metaGroup === group);
-            if (rows.length === 0) return null;
-            return (
-              <div key={group} className="mt-3 first:mt-1">
-                <h3 className="text-ui-caption text-ink-4">{group}</h3>
-                <dl className="mt-1">
-                  {rows.map((field) => (
+          {body
+            .filter((section) => section.title !== "摘要与影响" && section.title !== "关键日期")
+            .map((section) => (
+              <section key={section.title} className="mt-7">
+                <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">{section.title}</h2>
+                <dl className="mt-2">
+                  {section.fields.map((field) => (
                     <FieldRow key={field.label} label={field.label}>{value(field)}</FieldRow>
                   ))}
                 </dl>
-              </div>
-            );
-          })}
-          {data.extra.length > 0 && (
-            <div className="mt-3">
-              <h3 className="text-ui-caption text-ink-4">其他字段</h3>
-              <dl className="mt-1">
-                {data.extra.map((field) => (
-                  <FieldRow key={field.label} label={field.label}>{field.value}</FieldRow>
-                ))}
-              </dl>
-            </div>
-          )}
-        </div>
-      </details>
+              </section>
+            ))}
 
-      <SyncBand sync={data.sync} updatedAt={data.updatedOn} />
+          <section className="mt-7">
+            <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">法规解读</h2>
+            <dl className="mt-2">
+              <FieldRow label="解读状态"><InterpretationBadge state={data.interpretationState} showEmpty /></FieldRow>
+              <FieldRow label="负责人">{ownersText(data.owners)}</FieldRow>
+              <FieldRow label="法规解读">
+                <InterpretationLinks url={data.regulationInterpretationUrl} title={data.interpretations.regulation.title} />
+              </FieldRow>
+              <FieldRow label="业务解读">
+                <InterpretationLinks url={data.businessInterpretationUrl} title={data.interpretations.business.title} />
+              </FieldRow>
+            </dl>
+          </section>
+
+          <details className="mt-7 rounded-card border border-line bg-surface px-3 py-2">
+            <summary className="cursor-pointer text-ui-caption-lg text-ink-3 marker:text-ink-4">元数据 · 信源与维护信息</summary>
+            <div className="mt-2">
+              {(["信源与印证", "维护记录"] as const).map((group) => {
+                const rows = meta.filter((f) => f.metaGroup === group);
+                if (rows.length === 0) return null;
+                return (
+                  <div key={group} className="mt-3 first:mt-1">
+                    <h3 className="text-ui-caption text-ink-4">{group}</h3>
+                    <dl className="mt-1">
+                      {rows.map((field) => (
+                        <FieldRow key={field.label} label={field.label}>{value(field)}</FieldRow>
+                      ))}
+                    </dl>
+                  </div>
+                );
+              })}
+              {data.extra.length > 0 && (
+                <div className="mt-3">
+                  <h3 className="text-ui-caption text-ink-4">其他字段</h3>
+                  <dl className="mt-1">
+                    {data.extra.map((field) => (
+                      <FieldRow key={field.label} label={field.label}>{field.value}</FieldRow>
+                    ))}
+                  </dl>
+                </div>
+              )}
+            </div>
+          </details>
+
+          <SyncBand sync={data.sync} updatedAt={data.updatedOn} />
+        </>
+      ) : (
+        <>
+          <div ref={readingScroll} className="min-h-0 lg:flex lg:flex-1 lg:flex-col lg:overflow-y-auto">
+            <div className="mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 side:grid-cols-[minmax(0,1fr)_280px] side:gap-10">
+            <div className="min-w-0">
+              <ReadingInfoBar state={data.interpretationState} owners={data.owners} content={interpretation} showLink />
+              {interpretation?.state === "ready" && interpretation.html ? (
+                <div className="mt-6 max-w-[760px]">
+                  <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
+                </div>
+              ) : interpretation?.state === "unavailable" || interpretation === null ? (
+                <div className="mt-6 max-w-[760px] card">
+                  <EmptyState title="暂时无法在站内打开这份文档">
+                    可以点击上方「打开飞书原文 ↗」前往飞书阅读。
+                  </EmptyState>
+                </div>
+              ) : (
+                <div className="mt-6 max-w-[760px] card">
+                  <EmptyState title={tab === "regulation" ? "暂无法规解读" : "暂无业务解读"}>
+                    {tab === "regulation" ? "这条法规还没有提供法规解读链接。" : "这条法规还没有提供业务解读链接。"}
+                  </EmptyState>
+                </div>
+              )}
+            </div>
+
+            <aside className="min-w-0 space-y-4 side:sticky side:top-6 side:self-start">
+              <section className="rounded-card border border-line bg-surface p-4">
+                <h2 className="text-ui-label font-semibold text-ink">当前法规</h2>
+                <dl className="mt-3 space-y-2.5 text-ui-caption-lg">
+                  <div>
+                    <dt className="text-ink-4">法规编号</dt>
+                    <dd className="num mt-0.5 text-ink-2">{data.code ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-4">生命周期</dt>
+                    <dd className="mt-0.5"><LifecycleBadge value={data.lifecycle} /></dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-4">地区</dt>
+                    <dd className="mt-0.5 text-ink-2">{data.region ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-4">实施日期</dt>
+                    <dd className="num mt-0.5 text-ink-2">{dateText(data.effectiveOn)}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              <section className="rounded-card border border-line bg-surface p-4">
+                <h2 className="text-ui-label font-semibold text-ink">另一份解读</h2>
+                <Link to={interpretationHref(data.slug, otherKind)} className="mt-2 inline-flex min-h-9 items-center text-ui-caption-lg text-accent hover:underline">
+                  查看{otherLabel} →
+                </Link>
+              </section>
+            </aside>
+            </div>
+          </div>
+          <div className="mx-auto w-full max-w-[var(--page-max-reading)] shrink-0">
+            <SyncBand sync={data.sync} updatedAt={data.updatedOn} />
+          </div>
+        </>
+      )}
     </article>
   );
 }

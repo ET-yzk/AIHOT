@@ -2,9 +2,10 @@
 // Field order is the reading order (03 §4.1): what a reader came for first, maintenance metadata last
 // and folded into the detail page's 元数据 block.
 import { sql } from "@aihot/backend/db";
+import { GROUP_CATEGORIES, normaliseGroup } from "./groups.ts";
 import { syncState, type SourceTableSyncStatus } from "./sync.ts";
 
-export type SourceTableGroup = "内容" | "日期" | "范围" | "分类" | "原文" | "信源" | "维护";
+export type SourceTableGroup = "内容" | "日期" | "范围" | "分类" | "原文" | "解读" | "信源" | "维护";
 export type SourceTableMetaGroup = "信源与印证" | "维护记录";
 
 export interface SourceTableField {
@@ -30,6 +31,13 @@ export interface SourceTableItem {
   publishedOn: string | null;
   effectiveOn: string | null;
   updatedOn: string | null;
+  interpretationState: string | null;
+  regulationInterpretationUrl: string | null;
+  businessInterpretationUrl: string | null;
+  /** 飞书文档名（随文档快照同步保存）；没有同步到标题时为 null，页面使用兜底文案。 */
+  regulationInterpretationTitle: string | null;
+  businessInterpretationTitle: string | null;
+  owners: string[];
 }
 
 export interface FacetValue {
@@ -57,6 +65,8 @@ export type PageSize = (typeof PAGE_SIZES)[number];
 export const DEFAULT_PAGE_SIZE: PageSize = 30;
 export const TABLE_NAME = "信源表_v2.0";
 
+export { GROUP_CATEGORIES, GROUP_KEYS, GROUP_LABELS, normaliseGroup, type SourceGroupKey } from "./groups.ts";
+
 export interface ListQuery {
   q?: string;
   region?: string[];
@@ -66,6 +76,12 @@ export interface ListQuery {
   certType?: string[];
   archived?: string[];
   subscription?: string[];
+  /** 业务分组：incabin|exterior|infosec|functional|all；不传或 all 不过滤业务分类。 */
+  group?: string;
+  /** 地区分组：cn 仅中国，overseas 除中国外的非空地区。 */
+  market?: string;
+  /** 解读状态：none（未解读或空）、ai（AI解读 + 人工审核）、human（人工解读）。 */
+  interpretation?: string;
   sort?: string;
   page?: number;
   pageSize?: number;
@@ -79,6 +95,8 @@ export interface ListResult {
   pageCount: number;
   facets: Facets;
   sync: SourceTableSync;
+  /** 全表最新的「更新时间」，列表页页脚的「法规信息更新于」。 */
+  updatedOn: string | null;
 }
 
 interface Row {
@@ -94,13 +112,20 @@ interface Row {
   published_on: string | null;
   effective_on: string | null;
   updated_on: string | null;
+  interpretation_state: string | null;
+  regulation_interpretation_url: string | null;
+  business_interpretation_url: string | null;
+  regulation_interpretation_title?: string | null;
+  business_interpretation_title?: string | null;
+  owners: string[];
 }
 
 type Fragment = ReturnType<typeof sql>;
 
 const ITEM_COLUMNS = sql`
   slug, code, title, region, lifecycle, business_categories, product_functions, cert_type, publish_org,
-  published_on::text AS published_on, effective_on::text AS effective_on, updated_on::text AS updated_on`;
+  published_on::text AS published_on, effective_on::text AS effective_on, updated_on::text AS updated_on,
+  interpretation_state, regulation_interpretation_url, business_interpretation_url, owners`;
 
 /** A date column as YYYY-MM-DD: the list query casts to text, the detail query's driver hands back Date. */
 function dayText(value: unknown): string | null {
@@ -108,6 +133,19 @@ function dayText(value: unknown): string | null {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   const text = String(value);
   return text.length > 10 ? text.slice(0, 10) : text;
+}
+
+function isoText(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value);
+  return text.trim() === "" ? null : text;
+}
+
+function titleText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text === "" ? null : text;
 }
 
 function toItem(row: Row): SourceTableItem {
@@ -124,6 +162,12 @@ function toItem(row: Row): SourceTableItem {
     publishedOn: row.published_on,
     effectiveOn: row.effective_on,
     updatedOn: row.updated_on,
+    interpretationState: row.interpretation_state,
+    regulationInterpretationUrl: row.regulation_interpretation_url,
+    businessInterpretationUrl: row.business_interpretation_url,
+    regulationInterpretationTitle: titleText(row.regulation_interpretation_title),
+    businessInterpretationTitle: titleText(row.business_interpretation_title),
+    owners: row.owners ?? [],
   };
 }
 
@@ -154,6 +198,9 @@ export function vehicleClassesFor(values: string[]): string[] {
   return [...new Set(expanded)];
 }
 
+const CN = "中国";
+const INTERPRETATION_TONES = ["none", "ai", "human"] as const;
+
 export async function listRows(query: ListQuery): Promise<ListResult> {
   const { page, pageSize } = normalisePage(query.page, query.pageSize);
   const q = (query.q ?? "").trim();
@@ -170,6 +217,15 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   if (query.certType?.length) parts.push(sql`cert_type = ANY(${query.certType})`);
   if (query.archived?.length) parts.push(sql`archived_state = ANY(${query.archived})`);
   if (query.subscription?.length) parts.push(sql`subscription_state = ANY(${query.subscription})`);
+  const group = normaliseGroup(query.group);
+  if (group !== "all") parts.push(sql`business_categories && ${GROUP_CATEGORIES[group]}`);
+  if (query.market === "cn") parts.push(sql`region = ${CN}`);
+  else if (query.market === "overseas") parts.push(sql`(region IS NOT NULL AND region <> ${CN})`);
+  if (query.interpretation && (INTERPRETATION_TONES as readonly string[]).includes(query.interpretation)) {
+    if (query.interpretation === "none") parts.push(sql`(interpretation_state IS NULL OR interpretation_state = '未解读')`);
+    if (query.interpretation === "ai") parts.push(sql`interpretation_state IN ('AI解读', '人工审核')`);
+    if (query.interpretation === "human") parts.push(sql`interpretation_state = '人工解读'`);
+  }
   const where: Fragment = parts.length === 0 ? sql`` : sql`WHERE ${parts.reduce((a, c) => sql`${a} AND ${c}`)}`;
 
   const [countRow] = await sql<{ total: number }[]>`SELECT count(*)::int AS total FROM source_table_rows ${where}`;
@@ -179,8 +235,12 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   const offset = (current - 1) * pageSize;
 
   const rows = await sql<Row[]>`
-    SELECT ${ITEM_COLUMNS} FROM source_table_rows ${where}
+    SELECT ${ITEM_COLUMNS},
+      (SELECT d.title FROM source_table_docs d WHERE d.url = regulation_interpretation_url) AS regulation_interpretation_title,
+      (SELECT d.title FROM source_table_docs d WHERE d.url = business_interpretation_url) AS business_interpretation_title
+    FROM source_table_rows ${where}
     ORDER BY ${sort} LIMIT ${pageSize} OFFSET ${offset}`;
+  const [latest] = await sql<{ updated_on: string | null }[]>`SELECT max(updated_on)::text AS updated_on FROM source_table_rows`;
 
   return {
     items: rows.map(toItem),
@@ -190,6 +250,7 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
     pageCount,
     facets: await facets(),
     sync: await syncForPage(),
+    updatedOn: latest?.updated_on ?? null,
   };
 }
 
@@ -246,6 +307,63 @@ export async function syncForPage(): Promise<SourceTableSync> {
   };
 }
 
+// --- Interpretation docs ---------------------------------------------------------------------------
+
+export type InterpretationKind = "regulation" | "business";
+export type InterpretationState = "ready" | "unavailable" | "empty";
+
+export interface InterpretationSummary {
+  state: InterpretationState;
+  sourceUrl: string | null;
+  /** 飞书文档名；没有同步到标题时为 null。 */
+  title: string | null;
+  syncedAt: string | null;
+  stale: boolean;
+}
+
+export interface InterpretationContent extends InterpretationSummary {
+  kind: InterpretationKind;
+  html: string | null;
+}
+
+interface DocStateRow {
+  url: string;
+  title: string | null;
+  content_html: string | null;
+  synced_at: Date | string | null;
+  error: string | null;
+}
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+function summaryFor(sourceUrl: string | null, doc: DocStateRow | undefined): InterpretationSummary {
+  if (!sourceUrl) return { state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false };
+  const title = titleText(doc?.title);
+  if (doc?.content_html && doc.content_html.trim() !== "") {
+    return { state: "ready", sourceUrl, title, syncedAt: isoText(doc.synced_at), stale: Boolean(doc.error) };
+  }
+  return { state: "unavailable", sourceUrl, title, syncedAt: null, stale: false };
+}
+
+function interpretationUrls(row: { regulation_interpretation_url: string | null; business_interpretation_url: string | null }): string[] {
+  return [row.regulation_interpretation_url, row.business_interpretation_url].filter((url): url is string => Boolean(url));
+}
+
+async function interpretationSummaries(row: {
+  regulation_interpretation_url: string | null;
+  business_interpretation_url: string | null;
+}): Promise<Record<InterpretationKind, InterpretationSummary>> {
+  const urls = interpretationUrls(row);
+  const docs = urls.length
+    ? await sql<DocStateRow[]>`SELECT url, title, content_html, synced_at, error FROM source_table_docs WHERE url = ANY(${urls})`
+    : [];
+  const byUrl = new Map(docs.map((doc) => [doc.url, doc]));
+  return {
+    regulation: summaryFor(row.regulation_interpretation_url, row.regulation_interpretation_url ? byUrl.get(row.regulation_interpretation_url) : undefined),
+    business: summaryFor(row.business_interpretation_url, row.business_interpretation_url ? byUrl.get(row.business_interpretation_url) : undefined),
+  };
+}
+
 // --- Detail -----------------------------------------------------------------------------------------
 
 export interface SourceTableDetail extends SourceTableItem {
@@ -253,6 +371,7 @@ export interface SourceTableDetail extends SourceTableItem {
   /** Fields only the table has (its 规范外 columns): kept, shown last inside 元数据. */
   extra: Array<{ label: string; value: string }>;
   sync: SourceTableSync;
+  interpretations: Record<InterpretationKind, InterpretationSummary>;
 }
 
 interface DetailRow extends Row {
@@ -273,8 +392,6 @@ interface DetailRow extends Row {
   archived_state: string | null;
   origin_mode: string | null;
   subscription_state: string | null;
-  interpretation_state: string | null;
-  owners: string[];
   checked_on: string | null;
   created_on: string | null;
   raw: { fields?: Record<string, unknown> };
@@ -283,7 +400,10 @@ interface DetailRow extends Row {
 const KNOWN_LABELS = new Set([
   "法规编号", "法规全称", "地区", "生命周期阶段", "业务分类", "产品功能", "法规认证类型", "发布机构",
   "适用国家", "适用车型", "车型分类", "发布日期", "修订日期", "实施日期", "征求意见截止日期", "报批稿截止日期",
-  "原文链接", "原文入库", "原文获取方式", "印证状态", "印证策略", "订阅状态", "解读状态", "认领人",
+  "原文链接", "原文入库", "原文获取方式", "印证状态", "印证策略", "订阅状态", "解读状态", "负责人",
+  "法规解读链接", "业务解读链接",
+  // 旧字段：不再读取，也不让它落进「其他字段」；历史记录里的值保持沉默。
+  "认领人",
   "核心摘要", "影响评估", "信源T1-官方", "信源T2-行业", "信源T3-资讯", "上次检查日期", "创建时间", "更新时间",
 ]);
 
@@ -309,6 +429,10 @@ function detailFields(row: DetailRow): SourceTableField[] {
     { key: "publishOrg", label: "发布机构", group: "范围", value: row.publish_org },
     { key: "businessCategories", label: "业务分类", group: "分类", value: row.business_categories },
     { key: "productFunctions", label: "产品功能", group: "分类", value: row.product_functions },
+    { key: "interpretationState", label: "解读状态", group: "解读", value: row.interpretation_state },
+    { key: "owners", label: "负责人", group: "解读", value: row.owners },
+    { key: "regulationInterpretationUrl", label: "法规解读", group: "解读", value: row.regulation_interpretation_url },
+    { key: "businessInterpretationUrl", label: "业务解读", group: "解读", value: row.business_interpretation_url },
     { key: "originUrl", label: "原文链接", group: "原文", value: row.origin_url },
     metaField("信源 T1（官方）", row.source_t1, "信源与印证"),
     metaField("信源 T2（行业）", row.source_t2, "信源与印证"),
@@ -318,31 +442,88 @@ function detailFields(row: DetailRow): SourceTableField[] {
     metaField("原文入库", row.archived_state, "信源与印证"),
     metaField("原文获取方式", row.origin_mode, "信源与印证"),
     metaField("订阅状态", row.subscription_state, "维护记录"),
-    metaField("解读状态", row.interpretation_state, "维护记录"),
-    metaField("认领人", row.owners, "维护记录"),
     metaField("上次检查", dayText(row.checked_on), "维护记录"),
     metaField("创建时间", dayText(row.created_on), "维护记录"),
     metaField("更新时间", dayText(row.updated_on), "维护记录"),
   ];
 }
 
+/** 当前行 slug 优先；找不到时走旧 slug 别名，再按 record_id 找它现在的行（被删除的记录返回 null）。 */
+async function findDetailRow(slug: string): Promise<DetailRow | null> {
+  const [direct] = await sql<DetailRow[]>`SELECT * FROM source_table_rows WHERE slug = ${slug}`;
+  if (direct) return direct;
+  const [aliased] = await sql<DetailRow[]>`
+    SELECT r.* FROM source_table_slug_aliases a
+    JOIN source_table_rows r ON r.record_id = a.record_id
+    WHERE a.slug = ${slug}`;
+  return aliased ?? null;
+}
+
+interface LinkRow {
+  slug: string;
+  regulation_interpretation_url: string | null;
+  business_interpretation_url: string | null;
+}
+
+async function findLinkRow(slug: string): Promise<LinkRow | null> {
+  const [direct] = await sql<LinkRow[]>`
+    SELECT slug, regulation_interpretation_url, business_interpretation_url FROM source_table_rows WHERE slug = ${slug}`;
+  if (direct) return direct;
+  const [aliased] = await sql<LinkRow[]>`
+    SELECT r.slug, r.regulation_interpretation_url, r.business_interpretation_url
+    FROM source_table_slug_aliases a
+    JOIN source_table_rows r ON r.record_id = a.record_id
+    WHERE a.slug = ${slug}`;
+  return aliased ?? null;
+}
+
 export async function loadRow(slug: string): Promise<SourceTableDetail | null> {
-  const [row] = await sql<DetailRow[]>`SELECT * FROM source_table_rows WHERE slug = ${slug}`;
+  const row = await findDetailRow(slug);
   if (!row) return null;
   const extra = Object.entries(row.raw?.fields ?? {})
     .filter(([label]) => !KNOWN_LABELS.has(label))
     .map(([label, value]) => ({ label, value: typeof value === "string" ? value : JSON.stringify(value) }));
+  const interpretations = await interpretationSummaries(row);
   return {
     ...toItem({
       ...(row as unknown as Row),
       published_on: dayText(row.published_on),
       effective_on: dayText(row.effective_on),
       updated_on: dayText(row.updated_on),
+      regulation_interpretation_title: interpretations.regulation.title,
+      business_interpretation_title: interpretations.business.title,
     }),
     fields: detailFields(row),
     extra,
     sync: await syncForPage(),
+    interpretations,
   };
+}
+
+/** The reading tab's document: HTML only when a snapshot is ready; otherwise the state explains the fallback. */
+export async function loadInterpretation(slug: string, kind: InterpretationKind): Promise<InterpretationContent | null> {
+  const row = await findLinkRow(slug);
+  if (!row) return null;
+  const sourceUrl = kind === "regulation" ? row.regulation_interpretation_url : row.business_interpretation_url;
+  if (!sourceUrl) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null };
+  const [doc] = await sql<DocStateRow[]>`
+    SELECT url, title, content_html, synced_at, error FROM source_table_docs WHERE url = ${sourceUrl}`;
+  const summary = summaryFor(sourceUrl, doc);
+  return { kind, ...summary, html: summary.state === "ready" ? doc!.content_html : null };
+}
+
+export interface DocAsset {
+  contentType: string;
+  body: Buffer;
+}
+
+/** 只提供已缓存的白名单位图；不代理外部任意地址。 */
+export async function loadMedia(token: string): Promise<DocAsset | null> {
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const [row] = await sql<{ content_type: string; body: Buffer }[]>`
+    SELECT content_type, body FROM source_table_doc_assets WHERE token = ${token}`;
+  if (!row || !IMAGE_TYPES.has(row.content_type)) return null;
+  return { contentType: row.content_type, body: row.body };
 }
 
 /** Row count, for the empty-state copy and the tests. */

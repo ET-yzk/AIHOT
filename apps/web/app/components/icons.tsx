@@ -68,6 +68,10 @@ export const IconTrendDown = (p: P) => (<Svg {...p}><path d="M3 7l6 6 4-4 8 8" /
 export const IconMinus = (p: P) => (<Svg {...p}><path d="M5 12h14" /></Svg>);
 export const IconCheck = (p: P) => (<Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>);
 export const IconCopy = (p: P) => (<Svg {...p}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3" /></Svg>);
+// Interpretation-status icons, mirroring Lucide's bot / search-check / user-round-pen names in the site's inline set.
+export const IconBot = (p: P) => (<Svg {...p}><path d="M12 8V4H8" /><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M2 14h2M20 14h2M15 13v2M9 13v2" /></Svg>);
+export const IconSearchCheck = (p: P) => (<Svg {...p}><path d="m8 11 2 2 4-4" /><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></Svg>);
+export const IconUserRoundPen = (p: P) => (<Svg {...p}><circle cx="10" cy="8" r="4" /><path d="M3 20a7 7 0 0 1 11.4-5.4" /><path d="M16.8 14.4 20.6 18.2 16 21l-3 .6.6-3z" /></Svg>);
 /** Filled play triangle over a video thumbnail or poster. */
 export const IconPlay = ({ size = 16, ...rest }: P) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...rest}>

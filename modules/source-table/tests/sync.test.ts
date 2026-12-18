@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { listRows, loadRow } from "../read.ts";
+import { listRows, loadInterpretation, loadMedia, loadRow } from "../read.ts";
 import { importSnapshot, mapRecord, mapRecords, readWatermark, slugFor } from "../sync.ts";
 
 const T = "st-test";
@@ -42,8 +42,11 @@ function fixture(): Array<{ record_id: string; fields: Record<string, unknown> }
       "信源T2-行业": null,
       "信源T3-资讯": null,
       订阅状态: "高频监控",
-      解读状态: "未认领",
-      认领人: [],
+      解读状态: "AI解读",
+      负责人: [{ name: "张三" }, { en_name: "Li Si" }, { name: "张三" }],
+      认领人: [{ name: "旧认领人" }],
+      法规解读链接: [{ link: "https://example.test/jiedu", text: "法规解读", type: "url" }],
+      业务解读链接: "[业务解读](https://example.test/yewu)",
       核心摘要: richText("摘要文本"),
       影响评估: richText("影响文本"),
       上次检查日期: 1763337600000,
@@ -64,6 +67,9 @@ function fixture(): Array<{ record_id: string; fields: Record<string, unknown> }
 
 after(async () => {
   await sql`DELETE FROM source_table_rows WHERE record_id LIKE ${T + "%"}`;
+  await sql`DELETE FROM source_table_slug_aliases WHERE record_id LIKE ${T + "%"}`;
+  await sql`DELETE FROM source_table_docs`;
+  await sql`DELETE FROM source_table_doc_assets`;
   await closeDb();
 });
 
@@ -81,6 +87,11 @@ test("maps Feishu's shapes onto the columns the pages read", () => {
   assert.equal(row!.summary, "摘要文本");
   assert.equal(row!.sourceT2, null);
   assert.equal(row!.checkedOn, "2025-11-17");
+  assert.equal(row!.interpretationState, "AI解读");
+  assert.deepEqual(row!.owners, ["张三", "Li Si"]);
+  assert.equal(row!.regulationInterpretationUrl, "https://example.test/jiedu");
+  assert.equal(row!.businessInterpretationUrl, "https://example.test/yewu");
+  assert.equal(row!.owners.includes("旧认领人"), false);
 });
 
 test("a record without a code falls back to the record id, and a Markdown link is still read", () => {
@@ -171,4 +182,224 @@ test("乘用车/商用车筛选带上「两者兼有」，「两者兼有」不�
   const detail = await loadRow("v-3");
   assert.equal(detail?.fields.find((field) => field.label === "车型分类")?.value, "两者兼有");
   assert.equal(detail?.extra.some((field) => field.label === "车型分类"), false);
+});
+
+test("四类链接形态都能读，非法 scheme 按空处理；负责人只读新字段", () => {
+  const mapped = mapRecords([
+    record(`${T}-link-a`, {
+      法规编号: "L-1",
+      法规解读链接: [{ link: "https://example.test/obj", text: "解读", type: "url" }],
+      业务解读链接: [{ text: "[业务](https://example.test/md)", type: "text" }],
+      负责人: [{ name: "张三" }, { en_name: "Li Si" }, { name: "张三" }],
+      认领人: [{ name: "旧认领人" }],
+    }),
+    record(`${T}-link-b`, {
+      法规编号: "L-2",
+      法规解读链接: "https://example.test/raw",
+      业务解读链接: "javascript:alert(1)",
+      负责人: [{ name: "王五" }],
+    }),
+    record(`${T}-link-c`, {
+      法规编号: "L-3",
+      法规解读链接: "ftp://example.test/file",
+      业务解读链接: [{ text: "  https://example.test/padded  ", type: "text" }],
+      负责人: [],
+    }),
+  ]);
+  assert.equal(mapped[0]!.regulationInterpretationUrl, "https://example.test/obj");
+  assert.equal(mapped[0]!.businessInterpretationUrl, "https://example.test/md");
+  assert.deepEqual(mapped[0]!.owners, ["张三", "Li Si"]);
+  assert.equal(mapped[0]!.owners.includes("旧认领人"), false);
+  assert.equal(mapped[1]!.regulationInterpretationUrl, "https://example.test/raw");
+  assert.equal(mapped[1]!.businessInterpretationUrl, null);
+  assert.equal(mapped[2]!.regulationInterpretationUrl, null);
+  assert.equal(mapped[2]!.businessInterpretationUrl, "https://example.test/padded");
+  assert.deepEqual(mapped[2]!.owners, []);
+});
+
+function filterFixture() {
+  const base = (id: string, code: string, fields: Record<string, unknown>) =>
+    record(`${T}-${id}`, { 法规编号: code, 法规全称: richText(`法规 ${code}`), ...fields });
+  return [
+    base("f1", "F-INCABIN-CN-AI", {
+      地区: "中国", 生命周期阶段: "正式发布", 业务分类: ["DMS", "OMS"], 车型分类: "乘用车",
+      法规认证类型: "强制", 原文入库: "已入库", 订阅状态: "高频监控",
+      解读状态: "AI解读", 负责人: [{ name: "张三" }], 更新时间: 1763424000000,
+      法规解读链接: [{ link: "https://example.test/f1-reg", text: "解读", type: "url" }],
+    }),
+    base("f2", "F-INCABIN-OVERSEAS-REVIEWED", {
+      地区: "欧洲", 生命周期阶段: "正式发布", 业务分类: ["DMS"], 车型分类: "两者兼有",
+      法规认证类型: "推荐", 原文入库: "已入库", 订阅状态: "常规",
+      解读状态: "人工审核", 业务解读链接: "https://example.test/f2-biz",
+    }),
+    base("f3", "F-EXTERIOR-CN-HUMAN", {
+      地区: "中国", 生命周期阶段: "征求意见稿", 业务分类: ["AVM", "哨兵"], 车型分类: "商用车",
+      法规认证类型: "强制", 原文入库: "未入库", 订阅状态: "高频监控",
+      解读状态: "人工解读", 法规解读链接: "[标题](https://example.test/f3-reg)",
+    }),
+    base("f4", "F-INFOSEC-UN-NONE", {
+      地区: "联合国/UNECE", 生命周期阶段: "正式发布", 业务分类: ["信息安全", "脱敏"], 车型分类: "未明确",
+      法规认证类型: "推荐", 原文入库: "已入库", 订阅状态: "低频",
+      解读状态: "未解读",
+    }),
+    base("f5", "F-FUNCTIONAL-OVERSEAS-EMPTY", {
+      地区: "美国", 生命周期阶段: "报批稿", 业务分类: ["功能安全"], 车型分类: "商用车",
+      法规认证类型: "强制", 原文入库: "未入库", 订阅状态: "常规",
+      解读状态: null,
+    }),
+    base("f6", "F-ADAS-ONLY", {
+      地区: "中国", 生命周期阶段: "正式发布", 业务分类: ["ADAS"], 车型分类: "乘用车",
+      法规认证类型: "强制", 原文入库: "已入库", 订阅状态: "高频监控",
+      解读状态: "人工审核",
+    }),
+  ];
+}
+
+test("分组、地区、车型与解读状态筛选按 AND 组合，原有筛选与 facets 仍兼容", async () => {
+  await importSnapshot(filterFixture());
+  const codes = (result: Awaited<ReturnType<typeof listRows>>) => result.items.map((item) => item.code ?? "").sort();
+
+  assert.deepEqual(codes(await listRows({ group: "incabin" })), ["F-INCABIN-CN-AI", "F-INCABIN-OVERSEAS-REVIEWED"]);
+  assert.deepEqual(codes(await listRows({ group: "exterior" })), ["F-EXTERIOR-CN-HUMAN"]);
+  assert.deepEqual(codes(await listRows({ group: "infosec" })), ["F-INFOSEC-UN-NONE"]);
+  assert.deepEqual(codes(await listRows({ group: "functional" })), ["F-FUNCTIONAL-OVERSEAS-EMPTY"]);
+  assert.equal((await listRows({ group: "all" })).total, 6);
+  assert.equal((await listRows({})).total, 6);
+
+  assert.equal((await listRows({ market: "cn" })).total, 3);
+  assert.deepEqual(codes(await listRows({ market: "overseas" })), ["F-FUNCTIONAL-OVERSEAS-EMPTY", "F-INCABIN-OVERSEAS-REVIEWED", "F-INFOSEC-UN-NONE"]);
+  assert.equal((await listRows({ region: ["中国"] })).total, 3);
+  assert.equal((await listRows({ vehicleClass: ["乘用车"] })).total, 3);
+  assert.equal((await listRows({ vehicleClass: ["商用车"] })).total, 3);
+  assert.equal((await listRows({ businessCategory: ["DMS"] })).total, 2);
+  assert.equal((await listRows({ lifecycle: ["正式发布"] })).total, 4);
+  assert.equal((await listRows({ certType: ["强制"] })).total, 4);
+  assert.equal((await listRows({ archived: ["已入库"] })).total, 4);
+  assert.equal((await listRows({ subscription: ["高频监控"] })).total, 3);
+
+  assert.deepEqual(codes(await listRows({ interpretation: "none" })), ["F-FUNCTIONAL-OVERSEAS-EMPTY", "F-INFOSEC-UN-NONE"]);
+  assert.deepEqual(codes(await listRows({ interpretation: "ai" })), ["F-ADAS-ONLY", "F-INCABIN-CN-AI", "F-INCABIN-OVERSEAS-REVIEWED"]);
+  assert.deepEqual(codes(await listRows({ interpretation: "human" })), ["F-EXTERIOR-CN-HUMAN"]);
+
+  const combined = await listRows({ group: "incabin", market: "cn", vehicleClass: ["乘用车"], interpretation: "ai" });
+  assert.deepEqual(codes(combined), ["F-INCABIN-CN-AI"]);
+  assert.equal(combined.total, 1);
+  assert.equal(combined.updatedOn, "2025-11-18");
+
+  const all = await listRows({ group: "all" });
+  assert.deepEqual(Object.keys(all.facets).sort(), ["archived", "businessCategory", "certType", "lifecycle", "region", "subscription", "vehicleClass"]);
+
+  // 无效的枚举值按不过滤处理，不让接口报错。
+  assert.equal((await listRows({ group: "bogus", market: "bogus", interpretation: "bogus" })).total, 6);
+});
+
+test("详情带出四个解读字段，元数据不再出现解读状态与认领人", async () => {
+  await importSnapshot(filterFixture());
+  const detail = await loadRow("f-incabin-cn-ai");
+  assert.ok(detail);
+  assert.equal(detail.interpretationState, "AI解读");
+  assert.deepEqual(detail.owners, ["张三"]);
+  assert.equal(detail.regulationInterpretationUrl, "https://example.test/f1-reg");
+  assert.equal(detail.businessInterpretationUrl, null);
+  const group = detail.fields.filter((field) => field.group === "解读");
+  assert.deepEqual(group.map((field) => field.label), ["解读状态", "负责人", "法规解读", "业务解读"]);
+  assert.equal(detail.fields.some((field) => field.meta && (field.label === "解读状态" || field.label === "认领人")), false);
+  assert.equal(detail.extra.some((field) => ["认领人", "负责人", "法规解读链接", "业务解读链接"].includes(field.label)), false);
+  assert.equal(detail.interpretations.regulation.state, "unavailable");
+  assert.equal(detail.interpretations.business.state, "empty");
+
+  const noLink = await loadRow("f-functional-overseas-empty");
+  assert.ok(noLink);
+  assert.equal(noLink.interpretations.regulation.state, "empty");
+  assert.equal(noLink.interpretations.business.state, "empty");
+});
+
+test("解读正文读取只读快照：ready / stale / unavailable / empty，刷新失败保留旧正文", async () => {
+  await importSnapshot(filterFixture());
+  const url = "https://example.test/f1-reg";
+  await sql`
+    INSERT INTO source_table_docs (url, title, revision_id, content_html, synced_at, attempted_at, error)
+    VALUES (${url}, 'DMS 法规解读文档', '1', '<p>解读正文</p>', now(), now(), NULL)`;
+  const ready = await loadRow("f-incabin-cn-ai");
+  assert.equal(ready!.interpretations.regulation.state, "ready");
+  assert.equal(ready!.interpretations.regulation.stale, false);
+  assert.ok(ready!.interpretations.regulation.syncedAt);
+  assert.equal(ready!.interpretations.regulation.sourceUrl, url);
+  assert.equal(ready!.interpretations.regulation.title, "DMS 法规解读文档");
+  assert.equal(ready!.regulationInterpretationTitle, "DMS 法规解读文档");
+  assert.equal(ready!.businessInterpretationTitle, null);
+  assert.equal(ready!.interpretations.business.title, null);
+
+  const listed = await listRows({ group: "incabin" });
+  const listedItem = listed.items.find((item) => item.slug === "f-incabin-cn-ai")!;
+  assert.equal(listedItem.regulationInterpretationTitle, "DMS 法规解读文档");
+  assert.equal(listedItem.businessInterpretationTitle, null);
+
+  const content = await loadInterpretation("f-incabin-cn-ai", "regulation");
+  assert.equal(content!.kind, "regulation");
+  assert.equal(content!.state, "ready");
+  assert.equal(content!.title, "DMS 法规解读文档");
+  assert.equal(content!.html, "<p>解读正文</p>");
+  assert.equal(content!.stale, false);
+
+  await sql`UPDATE source_table_docs SET error = 'timeout' WHERE url = ${url}`;
+  const stale = await loadInterpretation("f-incabin-cn-ai", "regulation");
+  assert.equal(stale!.state, "ready");
+  assert.equal(stale!.stale, true);
+  assert.equal(stale!.html, "<p>解读正文</p>");
+
+  const business = await loadInterpretation("f-incabin-cn-ai", "business");
+  assert.equal(business!.state, "empty");
+  assert.equal(business!.html, null);
+  assert.equal(business!.sourceUrl, null);
+
+  const unavailable = await loadInterpretation("f-incabin-overseas-reviewed", "business");
+  assert.equal(unavailable!.state, "unavailable");
+  assert.equal(unavailable!.sourceUrl, "https://example.test/f2-biz");
+  assert.equal(unavailable!.html, null);
+});
+
+test("旧 slug 跳新 slug，连续改名不产生跳转链，旧地址被复用或记录被删时按当前行处理", async () => {
+  const snapshot = (items: Array<[string, string, string]>) =>
+    items.map(([id, code, title]) => record(id, { 法规编号: code, 法规全称: richText(title) }));
+  await importSnapshot(snapshot([[`${T}-alias1`, "OLD-2020", "原记录"]]));
+  assert.equal((await loadRow("old-2020"))!.slug, "old-2020");
+
+  await importSnapshot(snapshot([[`${T}-alias1`, "NEW-2021", "原记录"]]));
+  assert.equal((await loadRow("old-2020"))!.slug, "new-2021");
+
+  await importSnapshot(snapshot([[`${T}-alias1`, "NEW-2022", "原记录"]]));
+  assert.equal((await loadRow("old-2020"))!.slug, "new-2022");
+  assert.equal((await loadRow("new-2021"))!.slug, "new-2022");
+
+  await importSnapshot(snapshot([[`${T}-alias1`, "NEW-2022", "原记录"], [`${T}-alias2`, "OLD-2020", "新记录"]]));
+  const reused = await loadRow("old-2020");
+  assert.equal(reused!.slug, "old-2020");
+  assert.equal(reused!.title, "新记录");
+
+  await importSnapshot(snapshot([[`${T}-alias2`, "OLD-2020", "新记录"]]));
+  assert.equal(await loadRow("new-2022"), null);
+  assert.equal(await loadRow("new-2021"), null);
+  assert.equal((await loadRow("old-2020"))!.title, "新记录");
+});
+
+test("媒体只读取白名单缓存图片", async () => {
+  const body = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const token = "a".repeat(64);
+  await sql`
+    INSERT INTO source_table_doc_assets (token, content_type, body, fetched_at)
+    VALUES (${token}, 'image/png', ${body}, now())
+    ON CONFLICT (token) DO UPDATE SET body = EXCLUDED.body`;
+  const asset = await loadMedia(token);
+  assert.ok(asset);
+  assert.equal(asset!.contentType, "image/png");
+  assert.deepEqual(Buffer.from(asset!.body), body);
+  assert.equal(await loadMedia("b".repeat(64)), null);
+  assert.equal(await loadMedia("not-a-token"), null);
+  const svgToken = "c".repeat(64);
+  await sql`
+    INSERT INTO source_table_doc_assets (token, content_type, body, fetched_at)
+    VALUES (${svgToken}, 'image/svg+xml', ${Buffer.from("<svg/>")}, now())
+    ON CONFLICT (token) DO UPDATE SET content_type = EXCLUDED.content_type`;
+  assert.equal(await loadMedia(svgToken), null);
 });
