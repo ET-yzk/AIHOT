@@ -179,19 +179,19 @@ export default function SourceTableDetailPage() {
         <header className="mt-3">
           <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
           <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">
-            <LifecycleBadge value={data.lifecycle} />
-            <NeutralBadge value={data.certType} />
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-label text-ink-3">
+            <LifecycleBadge value={data.lifecycle} size="lg" />
+            <NeutralBadge value={data.certType} size="lg" />
             <span>{data.region ?? "—"}</span>
             {origin?.value ? (
               <a
                 href={origin.value as string}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2 text-ui-caption-sm font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
+                className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2.5 text-ui-label font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
               >
                 打开原文
-                <IconExternal size={11} className="shrink-0" />
+                <IconExternal size={13} className="shrink-0" />
               </a>
             ) : null}
           </div>

@@ -525,7 +525,8 @@ test("the basic detail tab shows identity, the interpretation block and folded m
   assert.equal(originLink.length, 1);
   assert.equal(originLink.text().trim(), "打开原文", "the origin link replaces the text arrow with the external-link icon");
   assert.equal(originLink.find("svg").length, 1);
-  assert.match(originLink.attr("class") ?? "", /h-\[18px\]/, "the origin link matches the badges' height");
+  assert.match(originLink.attr("class") ?? "", /h-\[22px\]/, "the origin link matches the enlarged badges' height");
+  assert.match(originLink.attr("class") ?? "", /text-ui-label/, "the header row stays below the body text size");
   const badgeRow = originLink.parent();
   assert.ok(badgeRow.text().includes("正式发布") && badgeRow.text().includes("推荐性") && badgeRow.text().includes("中国"), "the origin link sits in the badges row");
   assert.ok(!text.includes("打开原文 ↗"), "no text arrow remains for the origin link");

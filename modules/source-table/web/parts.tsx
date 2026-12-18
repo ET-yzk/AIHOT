@@ -14,10 +14,11 @@ const LIFE: Record<string, string> = {
   起草中: "bg-bg-muted text-ink-3",
 };
 
-export function LifecycleBadge({ value }: { value: string | null }) {
+export function LifecycleBadge({ value, size = "sm" }: { value: string | null; size?: "sm" | "lg" }) {
   if (!value) return <span className="text-ink-4">—</span>;
   const tone = LIFE[value] ?? "bg-bg-muted text-ink-3";
-  return <span className={`inline-flex h-[18px] items-center whitespace-nowrap rounded-full px-2 text-ui-caption-sm font-semibold ${tone}`}>{value}</span>;
+  const box = size === "lg" ? "h-[22px] px-2.5 text-ui-label" : "h-[18px] px-2 text-ui-caption-sm";
+  return <span className={`inline-flex ${box} items-center whitespace-nowrap rounded-full font-semibold ${tone}`}>{value}</span>;
 }
 
 const INTERPRETATION_BADGE: Record<string, { label: string; className: string }> = {
@@ -75,9 +76,10 @@ export function interpretationHref(slug: string, kind: "regulation" | "business"
   return `/sources/${encodeURIComponent(slug)}?tab=${kind}`;
 }
 
-export function NeutralBadge({ value }: { value: string | null }) {
+export function NeutralBadge({ value, size = "sm" }: { value: string | null; size?: "sm" | "lg" }) {
   if (!value) return <span className="text-ink-4">—</span>;
-  return <span className="inline-flex h-[18px] items-center whitespace-nowrap rounded-full bg-bg-muted px-2 text-ui-caption-sm font-semibold text-ink-3">{value}</span>;
+  const box = size === "lg" ? "h-[22px] px-2.5 text-ui-label" : "h-[18px] px-2 text-ui-caption-sm";
+  return <span className={`inline-flex ${box} items-center whitespace-nowrap rounded-full bg-bg-muted font-semibold text-ink-3`}>{value}</span>;
 }
 
 /** 标签列表；outline 用于详情字段，soft 用于列表表格与卡片，减少边框噪声。 */
