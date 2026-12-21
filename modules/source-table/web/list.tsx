@@ -248,7 +248,7 @@ function AiHelp() {
         style={open && position ? { position: "fixed", left: position.left, top: position.top, width: 280 } : undefined}
         className="pointer-events-none z-50 rounded-tile border border-line bg-surface p-2.5 text-left text-ui-caption-lg leading-relaxed text-ink-2 shadow-lg"
       >
-        包含 AI 解读 · 待审核 与 AI 解读 · 已审核 两类记录，以行内角标区分。
+        法规与业务解读分别记录状态；筛选项命中任一侧处于该状态的记录。包含 AI 解读 · 待审核 与 AI 解读 · 已审核 两类记录，以行内角标区分。
       </span>
     </span>
   );
@@ -358,13 +358,14 @@ const DOC_LINK = "min-w-0 truncate rounded-tile transition-colors hover:text-acc
 function InterpretationCell({ item, kind }: { item: ListResult["items"][number]; kind: "regulation" | "business" }) {
   const doc = interpretationDoc(item, kind);
   if (!doc) return <span className="text-ink-4">—</span>;
+  const state = kind === "regulation" ? item.regulationInterpretationState : item.businessInterpretationState;
   const context = `${INTERPRETATION_COLUMN[kind]}：${doc.title}（打开飞书原文）`;
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-ui-label text-ink-2">
       <a href={doc.url} target="_blank" rel="noopener noreferrer" title={context} aria-label={context} className={DOC_LINK}>
         {doc.title}
       </a>
-      <InterpretationStatusIcon state={item.interpretationState} />
+      <InterpretationStatusIcon state={state} />
     </div>
   );
 }
@@ -372,6 +373,7 @@ function InterpretationCell({ item, kind }: { item: ListResult["items"][number];
 /** 窄屏卡片里的解读入口：标签左置，文档名与状态图标同行靠右；无文档保持「—」。 */
 function CardInterpretation({ item, kind, label }: { item: ListResult["items"][number]; kind: "regulation" | "business"; label: string }) {
   const doc = interpretationDoc(item, kind);
+  const state = kind === "regulation" ? item.regulationInterpretationState : item.businessInterpretationState;
   return (
     <div className="flex min-h-10 items-center justify-between gap-3">
       <span className="shrink-0 text-ui-caption-lg text-ink-4">{label}</span>
@@ -387,7 +389,7 @@ function CardInterpretation({ item, kind, label }: { item: ListResult["items"][n
           >
             {doc.title}
           </a>
-          <InterpretationStatusIcon state={item.interpretationState} />
+          <InterpretationStatusIcon state={state} />
         </span>
       ) : (
         <span className="text-ink-4">—</span>

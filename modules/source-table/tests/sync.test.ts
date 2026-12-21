@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { listRows, loadInterpretation, loadMedia, loadRow } from "../read.ts";
-import { importSnapshot, mapRecord, mapRecords, readWatermark, slugFor } from "../sync.ts";
+import { importSnapshot, interpretationStatesOf, mapRecord, mapRecords, readWatermark, slugFor } from "../sync.ts";
 
 const T = "st-test";
 
@@ -42,7 +42,7 @@ function fixture(): Array<{ record_id: string; fields: Record<string, unknown> }
       "信源T2-行业": null,
       "信源T3-资讯": null,
       订阅状态: "高频监控",
-      解读状态: "AI解读",
+      解读状态: ["AI解读-法规"],
       负责人: [{ name: "张三" }, { en_name: "Li Si" }, { name: "张三" }],
       认领人: [{ name: "旧认领人" }],
       法规解读链接: [{ link: "https://example.test/jiedu", text: "法规解读", type: "url" }],
@@ -87,11 +87,22 @@ test("maps Feishu's shapes onto the columns the pages read", () => {
   assert.equal(row!.summary, "摘要文本");
   assert.equal(row!.sourceT2, null);
   assert.equal(row!.checkedOn, "2025-11-17");
-  assert.equal(row!.interpretationState, "AI解读");
+  assert.equal(row!.regulationInterpretationState, "AI解读");
+  assert.equal(row!.businessInterpretationState, null);
   assert.deepEqual(row!.owners, ["张三", "Li Si"]);
   assert.equal(row!.regulationInterpretationUrl, "https://example.test/jiedu");
   assert.equal(row!.businessInterpretationUrl, "https://example.test/yewu");
   assert.equal(row!.owners.includes("旧认领人"), false);
+});
+
+test("解读状态多选按法规/业务后缀拆分，未解读与无后缀值不猜测归属", () => {
+  assert.deepEqual(interpretationStatesOf(["AI解读-法规"]), { regulation: "AI解读", business: null });
+  assert.deepEqual(interpretationStatesOf(["人工审核-法规", "人工解读-业务"]), { regulation: "人工审核", business: "人工解读" });
+  assert.deepEqual(interpretationStatesOf(["未解读"]), { regulation: null, business: null });
+  assert.deepEqual(interpretationStatesOf(["AI解读-业务"]), { regulation: null, business: "AI解读" });
+  assert.deepEqual(interpretationStatesOf("人工解读-法规"), { regulation: "人工解读", business: null });
+  assert.deepEqual(interpretationStatesOf(["AI解读", "未知选项"]), { regulation: null, business: null });
+  assert.deepEqual(interpretationStatesOf(null), { regulation: null, business: null });
 });
 
 test("a record without a code falls back to the record id, and a Markdown link is still read", () => {
@@ -224,23 +235,23 @@ function filterFixture() {
     base("f1", "F-INCABIN-CN-AI", {
       地区: "中国", 生命周期阶段: "正式发布", 业务分类: ["DMS", "OMS"], 车型分类: "乘用车",
       法规认证类型: "强制", 原文入库: "已入库", 订阅状态: "高频监控",
-      解读状态: "AI解读", 负责人: [{ name: "张三" }], 更新时间: 1763424000000,
+      解读状态: ["AI解读-法规"], 负责人: [{ name: "张三" }], 更新时间: 1763424000000,
       法规解读链接: [{ link: "https://example.test/f1-reg", text: "解读", type: "url" }],
     }),
     base("f2", "F-INCABIN-OVERSEAS-REVIEWED", {
       地区: "欧洲", 生命周期阶段: "正式发布", 业务分类: ["DMS"], 车型分类: "两者兼有",
       法规认证类型: "推荐", 原文入库: "已入库", 订阅状态: "常规",
-      解读状态: "人工审核", 业务解读链接: "https://example.test/f2-biz",
+      解读状态: ["人工审核-业务"], 业务解读链接: "https://example.test/f2-biz",
     }),
     base("f3", "F-EXTERIOR-CN-HUMAN", {
       地区: "中国", 生命周期阶段: "征求意见稿", 业务分类: ["AVM", "哨兵"], 车型分类: "商用车",
       法规认证类型: "强制", 原文入库: "未入库", 订阅状态: "高频监控",
-      解读状态: "人工解读", 法规解读链接: "[标题](https://example.test/f3-reg)",
+      解读状态: ["人工解读-法规"], 法规解读链接: "[标题](https://example.test/f3-reg)",
     }),
     base("f4", "F-INFOSEC-UN-NONE", {
       地区: "联合国/UNECE", 生命周期阶段: "正式发布", 业务分类: ["信息安全", "脱敏"], 车型分类: "未明确",
       法规认证类型: "推荐", 原文入库: "已入库", 订阅状态: "低频",
-      解读状态: "未解读",
+      解读状态: ["未解读"],
     }),
     base("f5", "F-FUNCTIONAL-OVERSEAS-EMPTY", {
       地区: "美国", 生命周期阶段: "报批稿", 业务分类: ["功能安全"], 车型分类: "商用车",
@@ -250,7 +261,7 @@ function filterFixture() {
     base("f6", "F-ADAS-ONLY", {
       地区: "中国", 生命周期阶段: "正式发布", 业务分类: ["ADAS"], 车型分类: "乘用车",
       法规认证类型: "强制", 原文入库: "已入库", 订阅状态: "高频监控",
-      解读状态: "人工审核",
+      解读状态: ["人工审核-法规", "人工解读-业务"],
     }),
   ];
 }
@@ -279,7 +290,7 @@ test("分组、地区、车型与解读状态筛选按 AND 组合，原有筛选
 
   assert.deepEqual(codes(await listRows({ interpretation: "none" })), ["F-FUNCTIONAL-OVERSEAS-EMPTY", "F-INFOSEC-UN-NONE"]);
   assert.deepEqual(codes(await listRows({ interpretation: "ai" })), ["F-ADAS-ONLY", "F-INCABIN-CN-AI", "F-INCABIN-OVERSEAS-REVIEWED"]);
-  assert.deepEqual(codes(await listRows({ interpretation: "human" })), ["F-EXTERIOR-CN-HUMAN"]);
+  assert.deepEqual(codes(await listRows({ interpretation: "human" })), ["F-ADAS-ONLY", "F-EXTERIOR-CN-HUMAN"]);
 
   const combined = await listRows({ group: "incabin", market: "cn", vehicleClass: ["乘用车"], interpretation: "ai" });
   assert.deepEqual(codes(combined), ["F-INCABIN-CN-AI"]);
@@ -297,12 +308,15 @@ test("详情带出四个解读字段，元数据不再出现解读状态与认�
   await importSnapshot(filterFixture());
   const detail = await loadRow("f-incabin-cn-ai");
   assert.ok(detail);
-  assert.equal(detail.interpretationState, "AI解读");
+  assert.equal(detail.regulationInterpretationState, "AI解读");
+  assert.equal(detail.businessInterpretationState, null);
+  assert.equal((await loadRow("f-adas-only"))!.regulationInterpretationState, "人工审核");
+  assert.equal((await loadRow("f-adas-only"))!.businessInterpretationState, "人工解读");
   assert.deepEqual(detail.owners, ["张三"]);
   assert.equal(detail.regulationInterpretationUrl, "https://example.test/f1-reg");
   assert.equal(detail.businessInterpretationUrl, null);
   const group = detail.fields.filter((field) => field.group === "解读");
-  assert.deepEqual(group.map((field) => field.label), ["解读状态", "负责人", "法规解读", "业务解读"]);
+  assert.deepEqual(group.map((field) => field.label), ["法规解读状态", "业务解读状态", "负责人", "法规解读", "业务解读"]);
   assert.equal(detail.fields.some((field) => field.meta && (field.label === "解读状态" || field.label === "认领人")), false);
   assert.equal(detail.extra.some((field) => ["认领人", "负责人", "法规解读链接", "业务解读链接"].includes(field.label)), false);
   assert.equal(detail.interpretations.regulation.state, "unavailable");

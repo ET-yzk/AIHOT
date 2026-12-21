@@ -63,7 +63,8 @@ export interface SourceTableRow {
   corroboration: string | null;
   corroborationPolicy: string | null;
   subscriptionState: string | null;
-  interpretationState: string | null;
+  regulationInterpretationState: string | null;
+  businessInterpretationState: string | null;
   owners: string[];
   regulationInterpretationUrl: string | null;
   businessInterpretationUrl: string | null;
@@ -183,6 +184,23 @@ function listOf(value: unknown): string[] {
   return single ? [single] : [];
 }
 
+/**
+ * 飞书「解读状态」2026-12-21 起是多选，选项形如「AI解读-法规」「人工审核-业务」：
+ * 按「-法规 / -业务」后缀拆成两侧状态；「未解读」及无后缀的未知值不猜测归属，原值保留在 raw。
+ */
+export function interpretationStatesOf(value: unknown): { regulation: string | null; business: string | null } {
+  const states: { regulation: string | null; business: string | null } = { regulation: null, business: null };
+  for (const item of listOf(value)) {
+    const match = /^(.+?)-(法规|业务)$/.exec(item);
+    if (!match) continue;
+    const status = blank(match[1]!);
+    if (!status) continue;
+    if (match[2] === "法规") states.regulation ??= status;
+    else states.business ??= status;
+  }
+  return states;
+}
+
 function dayOf(value: unknown): string | null {
   if (typeof value === "number" && Number.isFinite(value)) return beijingDate(new Date(value));
   if (typeof value === "string" && value.trim() !== "") {
@@ -295,6 +313,7 @@ export function mapRecord(record: FeishuRecord, taken = new Set<string>()): Sour
   const f = record.fields ?? {};
   const code = textOf(f["法规编号"]);
   const slug = slugFor(record.record_id, code, taken);
+  const interpretationStates = interpretationStatesOf(f["解读状态"]);
   taken.add(slug);
   return {
     recordId: record.record_id,
@@ -321,7 +340,8 @@ export function mapRecord(record: FeishuRecord, taken = new Set<string>()): Sour
     corroboration: selectOf(f["印证状态"]),
     corroborationPolicy: textOf(f["印证策略"]),
     subscriptionState: selectOf(f["订阅状态"]),
-    interpretationState: selectOf(f["解读状态"]),
+    regulationInterpretationState: interpretationStates.regulation,
+    businessInterpretationState: interpretationStates.business,
     owners: personNames(f["负责人"]),
     regulationInterpretationUrl: linkUrl(f["法规解读链接"]),
     businessInterpretationUrl: linkUrl(f["业务解读链接"]),
@@ -354,7 +374,7 @@ const COLUMNS = [
   "record_id", "slug", "code", "title", "region", "lifecycle", "business_categories", "product_functions",
   "cert_type", "publish_org", "apply_countries", "vehicle_types", "vehicle_class", "published_on", "revised_on", "effective_on",
   "comment_deadline", "report_deadline", "origin_url", "archived_state", "origin_mode", "corroboration",
-  "corroboration_policy", "subscription_state", "interpretation_state", "owners",
+  "corroboration_policy", "subscription_state", "regulation_interpretation_state", "business_interpretation_state", "owners",
   "regulation_interpretation_url", "business_interpretation_url", "summary", "impact",
   "source_t1", "source_t2", "source_t3", "checked_on", "created_on", "updated_on", "raw",
 ] as const;
@@ -390,7 +410,8 @@ export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
           ${row.businessCategories}, ${row.productFunctions}, ${row.certType}, ${row.publishOrg},
           ${row.applyCountries}, ${row.vehicleTypes}, ${row.vehicleClass}, ${row.publishedOn}, ${row.revisedOn}, ${row.effectiveOn},
           ${row.commentDeadline}, ${row.reportDeadline}, ${row.originUrl}, ${row.archivedState}, ${row.originMode},
-          ${row.corroboration}, ${row.corroborationPolicy}, ${row.subscriptionState}, ${row.interpretationState},
+          ${row.corroboration}, ${row.corroborationPolicy}, ${row.subscriptionState},
+          ${row.regulationInterpretationState}, ${row.businessInterpretationState},
           ${row.owners}, ${row.regulationInterpretationUrl}, ${row.businessInterpretationUrl},
           ${row.summary}, ${row.impact}, ${row.sourceT1}, ${row.sourceT2}, ${row.sourceT3},
           ${row.checkedOn}, ${row.createdOn}, ${row.updatedOn}, ${tx.json(row.raw as never)}

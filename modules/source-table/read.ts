@@ -31,7 +31,8 @@ export interface SourceTableItem {
   publishedOn: string | null;
   effectiveOn: string | null;
   updatedOn: string | null;
-  interpretationState: string | null;
+  regulationInterpretationState: string | null;
+  businessInterpretationState: string | null;
   regulationInterpretationUrl: string | null;
   businessInterpretationUrl: string | null;
   /** 飞书文档名（随文档快照同步保存）；没有同步到标题时为 null，页面使用兜底文案。 */
@@ -80,7 +81,7 @@ export interface ListQuery {
   group?: string;
   /** 地区分组：cn 仅中国，overseas 除中国外的非空地区。 */
   market?: string;
-  /** 解读状态：none（未解读或空）、ai（AI解读 + 人工审核）、human（人工解读）。 */
+  /** 解读状态（按法规/业务任一侧命中）：none（两侧都未解读或空）、ai（AI解读 + 人工审核）、human（人工解读）。 */
   interpretation?: string;
   sort?: string;
   page?: number;
@@ -112,7 +113,8 @@ interface Row {
   published_on: string | null;
   effective_on: string | null;
   updated_on: string | null;
-  interpretation_state: string | null;
+  regulation_interpretation_state: string | null;
+  business_interpretation_state: string | null;
   regulation_interpretation_url: string | null;
   business_interpretation_url: string | null;
   regulation_interpretation_title?: string | null;
@@ -125,7 +127,7 @@ type Fragment = ReturnType<typeof sql>;
 const ITEM_COLUMNS = sql`
   slug, code, title, region, lifecycle, business_categories, product_functions, cert_type, publish_org,
   published_on::text AS published_on, effective_on::text AS effective_on, updated_on::text AS updated_on,
-  interpretation_state, regulation_interpretation_url, business_interpretation_url, owners`;
+  regulation_interpretation_state, business_interpretation_state, regulation_interpretation_url, business_interpretation_url, owners`;
 
 /** A date column as YYYY-MM-DD: the list query casts to text, the detail query's driver hands back Date. */
 function dayText(value: unknown): string | null {
@@ -162,7 +164,8 @@ function toItem(row: Row): SourceTableItem {
     publishedOn: row.published_on,
     effectiveOn: row.effective_on,
     updatedOn: row.updated_on,
-    interpretationState: row.interpretation_state,
+    regulationInterpretationState: row.regulation_interpretation_state,
+    businessInterpretationState: row.business_interpretation_state,
     regulationInterpretationUrl: row.regulation_interpretation_url,
     businessInterpretationUrl: row.business_interpretation_url,
     regulationInterpretationTitle: titleText(row.regulation_interpretation_title),
@@ -222,9 +225,11 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   if (query.market === "cn") parts.push(sql`region = ${CN}`);
   else if (query.market === "overseas") parts.push(sql`(region IS NOT NULL AND region <> ${CN})`);
   if (query.interpretation && (INTERPRETATION_TONES as readonly string[]).includes(query.interpretation)) {
-    if (query.interpretation === "none") parts.push(sql`(interpretation_state IS NULL OR interpretation_state = '未解读')`);
-    if (query.interpretation === "ai") parts.push(sql`interpretation_state IN ('AI解读', '人工审核')`);
-    if (query.interpretation === "human") parts.push(sql`interpretation_state = '人工解读'`);
+    if (query.interpretation === "none") {
+      parts.push(sql`(regulation_interpretation_state IS NULL OR regulation_interpretation_state IN ('', '未解读')) AND (business_interpretation_state IS NULL OR business_interpretation_state IN ('', '未解读'))`);
+    }
+    if (query.interpretation === "ai") parts.push(sql`(regulation_interpretation_state IN ('AI解读', '人工审核') OR business_interpretation_state IN ('AI解读', '人工审核'))`);
+    if (query.interpretation === "human") parts.push(sql`(regulation_interpretation_state = '人工解读' OR business_interpretation_state = '人工解读')`);
   }
   const where: Fragment = parts.length === 0 ? sql`` : sql`WHERE ${parts.reduce((a, c) => sql`${a} AND ${c}`)}`;
 
@@ -429,7 +434,8 @@ function detailFields(row: DetailRow): SourceTableField[] {
     { key: "publishOrg", label: "发布机构", group: "范围", value: row.publish_org },
     { key: "businessCategories", label: "业务分类", group: "分类", value: row.business_categories },
     { key: "productFunctions", label: "产品功能", group: "分类", value: row.product_functions },
-    { key: "interpretationState", label: "解读状态", group: "解读", value: row.interpretation_state },
+    { key: "regulationInterpretationState", label: "法规解读状态", group: "解读", value: row.regulation_interpretation_state },
+    { key: "businessInterpretationState", label: "业务解读状态", group: "解读", value: row.business_interpretation_state },
     { key: "owners", label: "负责人", group: "解读", value: row.owners },
     { key: "regulationInterpretationUrl", label: "法规解读", group: "解读", value: row.regulation_interpretation_url },
     { key: "businessInterpretationUrl", label: "业务解读", group: "解读", value: row.business_interpretation_url },

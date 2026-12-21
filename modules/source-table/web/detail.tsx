@@ -247,7 +247,8 @@ export default function SourceTableDetailPage() {
           <section className="mt-7">
             <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">法规解读</h2>
             <dl className="mt-2">
-              <FieldRow label="解读状态"><InterpretationBadge state={data.interpretationState} showEmpty /></FieldRow>
+              <FieldRow label="法规解读状态"><InterpretationBadge state={data.regulationInterpretationState} showEmpty /></FieldRow>
+              <FieldRow label="业务解读状态"><InterpretationBadge state={data.businessInterpretationState} showEmpty /></FieldRow>
               <FieldRow label="负责人">{ownersText(data.owners)}</FieldRow>
               <FieldRow label="法规解读">
                 <InterpretationLinks url={data.regulationInterpretationUrl} title={data.interpretations.regulation.title} />
@@ -295,7 +296,7 @@ export default function SourceTableDetailPage() {
           <div ref={readingScroll} className="min-h-0 lg:flex lg:flex-1 lg:flex-col lg:overflow-y-auto">
             <div className="mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 side:grid-cols-[minmax(0,1fr)_280px] side:gap-10">
             <div className="min-w-0">
-              <ReadingInfoBar state={data.interpretationState} owners={data.owners} content={interpretation} showLink />
+              <ReadingInfoBar state={tab === "regulation" ? data.regulationInterpretationState : data.businessInterpretationState} owners={data.owners} content={interpretation} showLink />
               {interpretation?.state === "ready" && interpretation.html ? (
                 <div className="mt-6 max-w-[760px]">
                   <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />

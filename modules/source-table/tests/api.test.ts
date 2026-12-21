@@ -30,7 +30,7 @@ before(async () => {
       生命周期阶段: "正式发布",
       业务分类: ["DMS"],
       车型分类: "乘用车",
-      解读状态: "AI解读",
+      解读状态: ["AI解读-法规"],
       负责人: [{ name: "张三" }],
       法规解读链接: [{ link: DOC_URL, text: "法规解读", type: "url" }],
     }),
@@ -39,7 +39,7 @@ before(async () => {
       生命周期阶段: "正式发布",
       业务分类: ["AVS"],
       车型分类: "商用车",
-      解读状态: "人工解读",
+      解读状态: ["人工解读-业务"],
     }),
   ]);
   // 同一条记录改编号：旧 slug 留别名。
@@ -49,7 +49,7 @@ before(async () => {
       生命周期阶段: "正式发布",
       业务分类: ["DMS"],
       车型分类: "乘用车",
-      解读状态: "AI解读",
+      解读状态: ["AI解读-法规"],
       负责人: [{ name: "张三" }],
       法规解读链接: [{ link: DOC_URL, text: "法规解读", type: "url" }],
     }),
@@ -58,7 +58,7 @@ before(async () => {
       生命周期阶段: "正式发布",
       业务分类: ["AVS"],
       车型分类: "商用车",
-      解读状态: "人工解读",
+      解读状态: ["人工解读-业务"],
     }),
   ]);
   await sql`
@@ -81,7 +81,8 @@ test("列表接口支持新筛选参数与旧参数，条目带四个解读字�
   const body = JSON.parse(filtered.body);
   assert.equal(body.total, 1);
   assert.equal(body.items[0].slug, "api-new-2021");
-  assert.equal(body.items[0].interpretationState, "AI解读");
+  assert.equal(body.items[0].regulationInterpretationState, "AI解读");
+  assert.equal(body.items[0].businessInterpretationState, null);
   assert.equal(body.items[0].regulationInterpretationUrl, DOC_URL);
   assert.equal(body.items[0].businessInterpretationUrl, null);
   assert.equal(body.items[0].regulationInterpretationTitle, "接口解读文档");
@@ -108,6 +109,8 @@ test("详情接口：旧 slug 返回规范 slug 与两份解读摘要", async ()
   assert.equal(body.interpretations.regulation.stale, false);
   assert.ok(body.interpretations.regulation.syncedAt);
   assert.equal(body.interpretations.business.state, "empty");
+  assert.equal(body.regulationInterpretationState, "AI解读");
+  assert.equal(body.businessInterpretationState, null);
   assert.equal("html" in body.interpretations.regulation, false, "详情不内联大正文");
   assert.equal(body.fields.some((field: { label: string }) => field.label === "认领人"), false);
 

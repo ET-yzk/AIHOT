@@ -56,7 +56,7 @@ const DMS: Fixture = {
     slug: "gb-dms-001", code: "GB/T 12345-2025", title: "驾驶员监测系统技术要求", region: "中国",
     lifecycle: "正式发布", businessCategories: ["DMS"], productFunctions: ["DMS"], certType: "推荐性",
     publishOrg: "工信部", publishedOn: "2025-03-01", effectiveOn: "2026-01-01", updatedOn: "2026-12-16",
-    interpretationState: "AI解读", regulationInterpretationUrl: REG_DMS, businessInterpretationUrl: null,
+    regulationInterpretationState: "AI解读", businessInterpretationState: null, regulationInterpretationUrl: REG_DMS, businessInterpretationUrl: null,
     regulationInterpretationTitle: "驾驶员监测系统技术要求解读", businessInterpretationTitle: null, owners: ["张三"],
   },
   vehicle: "乘用车", originUrl: "https://example.org/gb-dms-001",
@@ -67,7 +67,7 @@ const OMS: Fixture = {
     slug: "gd-oms-002", code: "GD-OMS-002", title: "乘员监测系统评价规程", region: "中国",
     lifecycle: "正式发布", businessCategories: ["OMS"], productFunctions: ["OMS"], certType: "强制",
     publishOrg: "中汽中心", publishedOn: "2025-04-01", effectiveOn: "2026-02-01", updatedOn: "2026-12-15",
-    interpretationState: "人工审核", regulationInterpretationUrl: null, businessInterpretationUrl: BIZ_OMS,
+    regulationInterpretationState: null, businessInterpretationState: "人工审核", regulationInterpretationUrl: null, businessInterpretationUrl: BIZ_OMS,
     regulationInterpretationTitle: null, businessInterpretationTitle: "乘员监测系统评价规程业务解读", owners: [],
   },
   vehicle: "乘用车", originUrl: "https://example.org/gd-oms-002",
@@ -78,7 +78,7 @@ const NONE_LINK: Fixture = {
     slug: "gb-none-003", code: "GB/T 99999-2024", title: "驾驶员监测系统术语", region: "中国",
     lifecycle: "征求意见稿", businessCategories: ["DMS"], productFunctions: [], certType: "推荐性",
     publishOrg: "工信部", publishedOn: "2024-12-01", effectiveOn: null, updatedOn: "2026-12-14",
-    interpretationState: "未解读", regulationInterpretationUrl: null, businessInterpretationUrl: null,
+    regulationInterpretationState: null, businessInterpretationState: null, regulationInterpretationUrl: null, businessInterpretationUrl: null,
     regulationInterpretationTitle: null, businessInterpretationTitle: null, owners: [],
   },
   vehicle: "乘用车", originUrl: "https://example.org/gb-none-003",
@@ -89,7 +89,7 @@ const EMPTY_ALL: Fixture = {
     slug: "gb-empty-004", code: "GB/T 00004-2025", title: "暂无解读的法规", region: "中国",
     lifecycle: "正式发布", businessCategories: ["DMS"], productFunctions: [], certType: "推荐性",
     publishOrg: "工信部", publishedOn: "2025-01-01", effectiveOn: "2026-03-01", updatedOn: "2026-12-13",
-    interpretationState: null, regulationInterpretationUrl: null, businessInterpretationUrl: null,
+    regulationInterpretationState: null, businessInterpretationState: null, regulationInterpretationUrl: null, businessInterpretationUrl: null,
     regulationInterpretationTitle: null, businessInterpretationTitle: null, owners: [],
   },
   vehicle: "乘用车", originUrl: "https://example.org/gb-empty-004",
@@ -100,7 +100,7 @@ const EU: Fixture = {
     slug: "eu-2021-1341", code: "(EU) 2021/1341", title: "欧盟乘用车驾驶员监测法规", region: "欧洲",
     lifecycle: "正式发布", businessCategories: ["OMS"], productFunctions: [], certType: "强制",
     publishOrg: "欧盟委员会", publishedOn: "2021-08-01", effectiveOn: "2024-07-01", updatedOn: "2026-12-12",
-    interpretationState: "人工解读", regulationInterpretationUrl: REG_EU, businessInterpretationUrl: BIZ_EU,
+    regulationInterpretationState: "人工解读", businessInterpretationState: "AI解读", regulationInterpretationUrl: REG_EU, businessInterpretationUrl: BIZ_EU,
     regulationInterpretationTitle: "欧盟乘用车驾驶员监测法规解读", businessInterpretationTitle: "欧盟乘用车驾驶员监测法规业务解读", owners: ["王五"],
   },
   vehicle: "乘用车", originUrl: "https://example.org/eu-2021-1341",
@@ -111,7 +111,7 @@ const INFO: Fixture = {
     slug: "gb-44495-2024", code: "GB 44495-2024", title: "汽车整车信息安全技术要求", region: "中国",
     lifecycle: "正式发布", businessCategories: ["信息安全"], productFunctions: [], certType: "强制",
     publishOrg: "工信部", publishedOn: "2024-08-01", effectiveOn: "2026-01-01", updatedOn: "2026-12-11",
-    interpretationState: "未解读", regulationInterpretationUrl: REG_INFO, businessInterpretationUrl: null,
+    regulationInterpretationState: null, businessInterpretationState: null, regulationInterpretationUrl: REG_INFO, businessInterpretationUrl: null,
     regulationInterpretationTitle: null, businessInterpretationTitle: null, owners: ["赵六"],
   },
   vehicle: "乘用车", originUrl: "https://example.org/gb-44495-2024",
@@ -122,7 +122,7 @@ const GSR: Fixture = {
     slug: "eu-gsr", code: "EU GSR-001", title: "欧盟通用安全法规", region: "欧洲",
     lifecycle: "正式发布", businessCategories: ["ADAS"], productFunctions: [], certType: "强制",
     publishOrg: "欧盟委员会", publishedOn: "2019-12-01", effectiveOn: "2022-07-06", updatedOn: "2026-12-10",
-    interpretationState: "AI解读", regulationInterpretationUrl: REG_GSR, businessInterpretationUrl: null,
+    regulationInterpretationState: "AI解读", businessInterpretationState: null, regulationInterpretationUrl: REG_GSR, businessInterpretationUrl: null,
     regulationInterpretationTitle: "欧盟通用安全法规解读——面向乘用车与商用车的合规实施要点与测试评价建议汇编", businessInterpretationTitle: null, owners: ["王五"],
   },
   vehicle: "乘用车", originUrl: "https://example.org/eu-gsr",
@@ -133,7 +133,7 @@ const STALE: Fixture = {
     slug: "stale-001", code: "FS-001", title: "功能安全测试规程", region: "中国",
     lifecycle: "正式发布", businessCategories: ["功能安全"], productFunctions: [], certType: "强制",
     publishOrg: "工信部", publishedOn: "2024-01-01", effectiveOn: "2025-06-01", updatedOn: "2026-12-09",
-    interpretationState: "AI解读", regulationInterpretationUrl: REG_STALE, businessInterpretationUrl: null,
+    regulationInterpretationState: "AI解读", businessInterpretationState: null, regulationInterpretationUrl: REG_STALE, businessInterpretationUrl: null,
     regulationInterpretationTitle: "功能安全测试规程解读", businessInterpretationTitle: null, owners: ["张三"],
   },
   vehicle: "乘用车", originUrl: "https://example.org/stale-001",
@@ -227,10 +227,11 @@ function listFor(url: URL): ListResult {
     if (vehicle === "商用车" && f.vehicle !== "商用车" && f.vehicle !== "两者兼有") return false;
     if (market === "cn" && f.item.region !== "中国") return false;
     if (market === "overseas" && (!f.item.region || f.item.region === "中国")) return false;
-    const state = f.item.interpretationState;
-    if (interpretation === "none" && !(state === null || state === "" || state === "未解读")) return false;
-    if (interpretation === "ai" && !(state === "AI解读" || state === "人工审核")) return false;
-    if (interpretation === "human" && state !== "人工解读") return false;
+    const states = [f.item.regulationInterpretationState, f.item.businessInterpretationState];
+    const blank = (state: string | null) => state === null || state === "" || state === "未解读";
+    if (interpretation === "none" && !states.every(blank)) return false;
+    if (interpretation === "ai" && !states.some((state) => state === "AI解读" || state === "人工审核")) return false;
+    if (interpretation === "human" && !states.some((state) => state === "人工解读")) return false;
     if (lifecycle.length && !lifecycle.includes(f.item.lifecycle ?? "")) return false;
     return true;
   });
@@ -537,6 +538,7 @@ test("the basic detail tab shows identity, the interpretation block and folded m
 
   const sectionTitles = $("h2").map((_, el) => $(el).text().trim()).get();
   assert.ok(sectionTitles.includes("法规解读"));
+  assert.ok(text.includes("法规解读状态") && text.includes("业务解读状态"), "the single state is split into regulation and business rows");
   assert.ok(text.includes("AI 解读 · 待审核"));
   assert.ok(text.includes("张三"));
   assert.equal(linkHrefs($, "站内阅读 →").length, 0, "the basic tab no longer links to the in-site reading tab");
@@ -595,7 +597,8 @@ test("the business tab without a link shows its natural empty state and keeps th
   assert.ok(text.includes("暂无业务解读"));
   assert.ok(text.includes("这条法规还没有提供业务解读链接。"));
   assert.ok(text.includes("负责人：张三"));
-  assert.ok(text.includes("AI 解读 · 待审核"));
+  assert.ok(text.includes("未解读"), "the business tab reads the business status, not the regulation one");
+  assert.ok(!text.includes("AI 解读 · 待审核"));
   assert.equal(linkHrefs($, "打开飞书原文 ↗").length, 0);
   assert.ok(linkHrefs($, "查看法规解读 →").includes("/sources/gb-dms-001?tab=regulation"));
 });
