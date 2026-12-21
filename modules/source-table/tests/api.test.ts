@@ -24,6 +24,7 @@ before(async () => {
   await sql`DELETE FROM source_table_slug_aliases`;
   await sql`DELETE FROM source_table_docs`;
   await sql`DELETE FROM source_table_doc_assets`;
+  await sql`DELETE FROM source_table_doc_comments`;
   await importSnapshot([
     record("api-row-1", "API-OLD-2020", {
       地区: "中国",
@@ -67,6 +68,9 @@ before(async () => {
   await sql`
     INSERT INTO source_table_doc_assets (token, content_type, body, fetched_at)
     VALUES (${MEDIA_TOKEN}, 'image/png', ${PNG}, now())`;
+  await sql`
+    INSERT INTO source_table_doc_comments (url, comment_id, quote, content, is_solved, created_at)
+    VALUES (${DOC_URL}, 'c-api', '引用片段', '接口评论正文', false, '2026-12-17T01:00:00Z')`;
 });
 
 after(async () => {
@@ -127,6 +131,12 @@ test("解读正文接口：ready / empty / 404 与非法 kind", async () => {
   assert.equal(readyBody.html, "<p>接口返回的解读正文</p>");
   assert.equal(readyBody.sourceUrl, DOC_URL);
   assert.equal(readyBody.title, "接口解读文档");
+  assert.equal(readyBody.comments.length, 1);
+  assert.equal(readyBody.comments[0].id, "c-api");
+  assert.equal(readyBody.comments[0].quote, "引用片段");
+  assert.equal(readyBody.comments[0].content, "接口评论正文");
+  assert.equal(readyBody.comments[0].solved, false);
+  assert.ok(readyBody.comments[0].createdAt);
 
   const empty = await app.inject({ method: "GET", url: "/api/site/source-table/api-new-2021/interpretation/business" });
   assert.equal(empty.statusCode, 200);
@@ -134,6 +144,7 @@ test("解读正文接口：ready / empty / 404 与非法 kind", async () => {
   assert.equal(emptyBody.state, "empty");
   assert.equal(emptyBody.html, null);
   assert.equal(emptyBody.sourceUrl, null);
+  assert.deepEqual(emptyBody.comments, []);
 
   const badKind = await app.inject({ method: "GET", url: "/api/site/source-table/api-new-2021/interpretation/other" });
   assert.equal(badKind.statusCode, 404);

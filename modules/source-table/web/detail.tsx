@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, redirect, useLoaderData } from "react-router";
 import { IconDoc, IconExternal } from "../../../apps/web/app/components/icons";
 import type { Screen } from "../../../apps/web/app/components/shell/screens";
@@ -8,6 +8,7 @@ import { ArticleBody } from "../../../apps/web/app/features/item/ArticleBody";
 import { cachedPage, loadOr404, pageHeaders } from "../../../apps/web/app/lib/api.server";
 import { pageMeta } from "../../../apps/web/app/lib/seo";
 import type { InterpretationContent, SourceTableDetail, SourceTableField } from "../read.ts";
+import { DocOutline, buildOutline, type OutlineItem } from "./outline.tsx";
 import {
   FieldRow,
   InterpretationBadge,
@@ -30,6 +31,7 @@ interface DetailLoaderData {
   data: SourceTableDetail;
   tab: DetailTab;
   interpretation: InterpretationContent | null;
+  outline: OutlineItem[];
 }
 
 export async function loader({ params, request }: { params: { slug?: string }; request: Request }) {
@@ -43,13 +45,19 @@ export async function loader({ params, request }: { params: { slug?: string }; r
   const tabParam = url.searchParams.get("tab");
   const tab: DetailTab = tabParam === "regulation" || tabParam === "business" ? tabParam : "basic";
   let interpretation: InterpretationContent | null = null;
+  let outline: OutlineItem[] = [];
   if (tab !== "basic") {
     interpretation = await loadOr404<InterpretationContent>(
       `/api/site/source-table/${encodeURIComponent(data.slug)}/interpretation/${tab}`,
       { signal: request.signal },
     );
+    if (interpretation.state === "ready" && interpretation.html) {
+      const built = buildOutline(interpretation.html);
+      interpretation = { ...interpretation, html: built.html };
+      outline = built.outline;
+    }
   }
-  return cachedPage(60, { data, tab, interpretation });
+  return cachedPage(60, { data, tab, interpretation, outline });
 }
 
 export function meta({ loaderData }: { loaderData?: DetailLoaderData }) {
@@ -145,15 +153,68 @@ function ReadingInfoBar({
 }
 
 export default function SourceTableDetailPage() {
-  const { data, tab, interpretation } = useLoaderData<DetailLoaderData>();
+  const { data, tab, interpretation, outline } = useLoaderData<DetailLoaderData>();
   const readingScroll = useRef<HTMLDivElement>(null);
   const reading = tab !== "basic";
+  const [collapsed, setCollapsed] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [activeSection, setActiveSection] = useState(outline[0]?.id ?? "");
+
+  useEffect(() => {
+    setActiveSection(outline[0]?.id ?? "");
+  }, [outline]);
 
   useEffect(() => {
     if (!reading) return;
     readingScroll.current?.scrollTo({ top: 0 });
     window.scrollTo({ top: 0 });
+    setCollapsed(false);
+    setScrolled(false);
   }, [tab, data.slug, reading]);
+
+  // 滚动阅读区时：头部收缩为紧凑一行、打开顶部渐隐过渡，并同步左侧目录当前章节。
+  useEffect(() => {
+    if (!reading) return;
+    const scroller = readingScroll.current;
+    if (!scroller) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const top = scroller.scrollTop;
+      setScrolled(top > 2);
+      setCollapsed(top > 56);
+      if (outline.length > 0) {
+        const line = top + 120;
+        const base = scroller.getBoundingClientRect().top;
+        let current = outline[0]!.id;
+        for (const item of outline) {
+          const el = scroller.querySelector<HTMLElement>(`#${item.id}`);
+          if (!el) continue;
+          const at = el.getBoundingClientRect().top - base + top;
+          if (at <= line) current = item.id;
+          else break;
+        }
+        setActiveSection((prev) => (prev === current ? prev : current));
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [reading, outline]);
+
+  const jumpTo = (id: string) => {
+    const scroller = readingScroll.current;
+    const target = document.getElementById(id);
+    if (!scroller || !target) return;
+    const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 20;
+    scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  };
 
   const body = GROUP_ORDER.map(({ group, title }) => ({ title, fields: data.fields.filter((f) => f.group === group && !f.meta) })).filter((s) => s.fields.length > 0);
   const summary = data.fields.find((f) => f.label === "核心摘要");
@@ -170,36 +231,89 @@ export default function SourceTableDetailPage() {
   ];
   const otherKind = tab === "regulation" ? "business" : "regulation";
   const otherLabel = otherKind === "regulation" ? "法规解读" : "业务解读";
+  const originUrl = typeof origin?.value === "string" ? origin.value : null;
+  const expandedIdentity = (
+    <>
+      <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
+      <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
+      <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-label text-ink-3">
+        <LifecycleBadge value={data.lifecycle} size="lg" />
+        <NeutralBadge value={data.certType} size="lg" />
+        <span>{data.region ?? "—"}</span>
+        {originUrl ? (
+          <a
+            href={originUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            tabIndex={reading && collapsed ? -1 : undefined}
+            className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2.5 text-ui-label font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
+          >
+            打开原文
+            <IconExternal size={13} className="shrink-0" />
+          </a>
+        ) : null}
+      </div>
+    </>
+  );
 
   return (
     <article className={`pb-2 lg:-mb-[4rem] lg:pb-0 ${reading ? "lg:flex lg:h-[calc(100dvh-2rem)] lg:flex-col" : ""}`}>
-      <div className={reading ? "shrink-0" : ""}>
+      <div className={`relative z-20 bg-bg ${reading ? "shrink-0" : ""}`}>
         <Link to="/sources" className="inline-flex items-center gap-1 text-ui-caption-lg text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
 
-        <header className="mt-3">
-          <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
-          <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-label text-ink-3">
-            <LifecycleBadge value={data.lifecycle} size="lg" />
-            <NeutralBadge value={data.certType} size="lg" />
-            <span>{data.region ?? "—"}</span>
-            {origin?.value ? (
-              <a
-                href={origin.value as string}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2.5 text-ui-label font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
+        <header className={reading ? "mt-2" : "mt-3"}>
+          {reading ? (
+            <>
+              <div
+                aria-hidden={collapsed}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
               >
-                打开原文
-                <IconExternal size={13} className="shrink-0" />
-              </a>
-            ) : null}
-          </div>
+                <div className="min-h-0 overflow-hidden">{expandedIdentity}</div>
+              </div>
+              <div
+                aria-hidden={!collapsed}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div className="flex h-[22px] items-center gap-2 text-ui-caption-lg text-ink-3">
+                    <span className="num shrink-0 whitespace-nowrap">{data.code ?? "—"}</span>
+                    <span className="min-w-0 flex-1 truncate text-ui-caption-lg font-medium text-ink" title={data.title}>{data.title}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <LifecycleBadge value={data.lifecycle} />
+                      <NeutralBadge value={data.certType} />
+                      <span className="whitespace-nowrap">{data.region ?? "—"}</span>
+                      {originUrl ? (
+                        <a
+                          href={originUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          tabIndex={collapsed ? undefined : -1}
+                          className="inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2 text-ui-caption-sm font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
+                        >
+                          打开原文
+                          <IconExternal size={11} className="shrink-0" />
+                        </a>
+                      ) : null}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            expandedIdentity
+          )}
         </header>
 
-        <div className="mt-5">
+        <div className={`transition-[margin] duration-300 ease-out ${reading ? (collapsed ? "mt-2" : "mt-5") : "mt-5"}`}>
           <PillTabs items={tabs} active={tab} layoutId="source-detail-tab" label="法规详情" size="md" />
         </div>
+
+        {reading && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-x-0 top-full z-20 h-6 bg-gradient-to-b from-bg to-transparent transition-opacity duration-300 ${scrolled ? "opacity-100" : "opacity-0"}`}
+          />
+        )}
       </div>
 
       {tab === "basic" ? (
@@ -293,75 +407,98 @@ export default function SourceTableDetailPage() {
         </>
       ) : (
         <>
-          <div ref={readingScroll} className="min-h-0 lg:flex lg:flex-1 lg:flex-col lg:overflow-y-auto">
-            <div className="mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 lg:min-h-full side:grid-cols-[minmax(0,1fr)_280px] side:gap-10">
-            <div className="flex min-w-0 flex-col">
-              <ReadingInfoBar state={tab === "regulation" ? data.regulationInterpretationState : data.businessInterpretationState} owners={data.owners} content={interpretation} showLink />
-              {interpretation?.state === "ready" && interpretation.html ? (
-                <div className="card mt-6 w-full px-4 py-6 sm:px-8 sm:py-9 lg:px-12 lg:py-12">
-                  <div className="mx-auto w-full max-w-[760px]">
-                    <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
-                  </div>
-                </div>
-              ) : interpretation?.state === "unavailable" || interpretation === null ? (
-                <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
-                  <EmptyState
-                    icon={<IconDoc size={22} />}
-                    title="暂时无法在站内打开这份文档"
-                    action={interpretation?.sourceUrl ? (
-                      <a
-                        href={interpretation.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-control bg-accent px-3.5 text-ui-label text-accent-contrast transition-colors hover:bg-accent-ink"
+          <div className="relative min-h-0 lg:flex lg:flex-1 lg:flex-col">
+            <div ref={readingScroll} className="min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-4">
+              <div className={`mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 lg:min-h-full side:grid-cols-[minmax(0,1fr)_280px] side:gap-10 ${outline.length > 0 ? "2xl:grid-cols-[200px_minmax(0,1fr)_280px]" : ""}`}>
+                {outline.length > 0 && (
+                  <DocOutline items={outline} title={interpretation?.title ?? data.title} activeId={activeSection} onJump={jumpTo} />
+                )}
+                <div className="flex min-w-0 flex-col">
+                  <ReadingInfoBar state={tab === "regulation" ? data.regulationInterpretationState : data.businessInterpretationState} owners={data.owners} content={interpretation} showLink />
+                  {interpretation?.state === "ready" && interpretation.html ? (
+                    <div className="mt-6 w-full">
+                      <div className="mx-auto w-full max-w-[760px]">
+                        <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
+                      </div>
+                    </div>
+                  ) : interpretation?.state === "unavailable" || interpretation === null ? (
+                    <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
+                      <EmptyState
+                        icon={<IconDoc size={22} />}
+                        title="暂时无法在站内打开这份文档"
+                        action={interpretation?.sourceUrl ? (
+                          <a
+                            href={interpretation.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-9 items-center gap-1.5 rounded-control bg-accent px-3.5 text-ui-label text-accent-contrast transition-colors hover:bg-accent-ink"
+                          >
+                            打开飞书原文
+                            <IconExternal size={13} />
+                          </a>
+                        ) : undefined}
                       >
-                        打开飞书原文
-                        <IconExternal size={13} />
-                      </a>
-                    ) : undefined}
-                  >
-                    这份文档暂时没有可用的站内快照，可以前往飞书查看原文。
-                  </EmptyState>
+                        这份文档暂时没有可用的站内快照，可以前往飞书查看原文。
+                      </EmptyState>
+                    </div>
+                  ) : (
+                    <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
+                      <EmptyState icon={<IconDoc size={22} />} title={tab === "regulation" ? "暂无法规解读" : "暂无业务解读"}>
+                        {tab === "regulation" ? "这条法规还没有提供法规解读链接。" : "这条法规还没有提供业务解读链接。"}
+                      </EmptyState>
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
-                  <EmptyState icon={<IconDoc size={22} />} title={tab === "regulation" ? "暂无法规解读" : "暂无业务解读"}>
-                    {tab === "regulation" ? "这条法规还没有提供法规解读链接。" : "这条法规还没有提供业务解读链接。"}
-                  </EmptyState>
-                </div>
-              )}
-            </div>
 
-            <aside className="min-w-0 space-y-4 side:sticky side:top-6 side:self-start">
-              <section className="rounded-card border border-line bg-surface p-4">
-                <h2 className="text-ui-label font-semibold text-ink">当前法规</h2>
-                <dl className="mt-3 space-y-2.5 text-ui-caption-lg">
-                  <div>
-                    <dt className="text-ink-4">法规编号</dt>
-                    <dd className="num mt-0.5 text-ink-2">{data.code ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-ink-4">生命周期</dt>
-                    <dd className="mt-0.5"><LifecycleBadge value={data.lifecycle} /></dd>
-                  </div>
-                  <div>
-                    <dt className="text-ink-4">地区</dt>
-                    <dd className="mt-0.5 text-ink-2">{data.region ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-ink-4">实施日期</dt>
-                    <dd className="num mt-0.5 text-ink-2">{dateText(data.effectiveOn)}</dd>
-                  </div>
-                </dl>
-              </section>
+                <aside className="min-w-0 space-y-4 side:sticky side:top-6 side:self-start">
+                  <section className="rounded-card border border-line bg-surface p-4">
+                    <h2 className="text-ui-label font-semibold text-ink">当前法规</h2>
+                    <dl className="mt-3 space-y-2.5 text-ui-caption-lg">
+                      <div>
+                        <dt className="text-ink-4">法规编号</dt>
+                        <dd className="num mt-0.5 text-ink-2">{data.code ?? "—"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-4">生命周期</dt>
+                        <dd className="mt-0.5"><LifecycleBadge value={data.lifecycle} /></dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-4">地区</dt>
+                        <dd className="mt-0.5 text-ink-2">{data.region ?? "—"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-4">实施日期</dt>
+                        <dd className="num mt-0.5 text-ink-2">{dateText(data.effectiveOn)}</dd>
+                      </div>
+                    </dl>
+                  </section>
 
-              <section className="rounded-card border border-line bg-surface p-4">
-                <h2 className="text-ui-label font-semibold text-ink">另一份解读</h2>
-                <Link to={interpretationHref(data.slug, otherKind)} className="mt-2 inline-flex min-h-9 items-center text-ui-caption-lg text-accent hover:underline">
-                  查看{otherLabel} →
-                </Link>
-              </section>
-            </aside>
+                  <section className="rounded-card border border-line bg-surface p-4">
+                    <h2 className="text-ui-label font-semibold text-ink">另一份解读</h2>
+                    <Link to={interpretationHref(data.slug, otherKind)} className="mt-2 inline-flex min-h-9 items-center text-ui-caption-lg text-accent hover:underline">
+                      查看{otherLabel} →
+                    </Link>
+                  </section>
+
+                  {interpretation && interpretation.comments.length > 0 && (
+                    <section className="rounded-card border border-line bg-surface p-4">
+                      <h2 className="text-ui-label font-semibold text-ink">
+                        文档评论 <span className="num font-normal text-ink-4">{interpretation.comments.length}</span>
+                      </h2>
+                      <ul className="mt-3 max-h-[320px] space-y-3 overflow-y-auto pr-1">
+                        {interpretation.comments.map((comment) => (
+                          <li key={comment.id} className="border-b border-line-soft pb-2.5 text-ui-caption-lg last:border-b-0 last:pb-0">
+                            {comment.quote ? (
+                              <blockquote className="line-clamp-2 border-l-2 border-line-strong pl-1.5 text-ink-4">{comment.quote}</blockquote>
+                            ) : null}
+                            <p className="mt-1.5 whitespace-pre-line text-ink-2">{comment.content}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </aside>
+              </div>
             </div>
           </div>
           <div className="mx-auto w-full max-w-[var(--page-max-reading)] shrink-0">

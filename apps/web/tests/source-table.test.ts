@@ -190,26 +190,27 @@ function detailForSlug(slug: string): SourceTableDetail | null {
 
 function interpretationFor(slug: string, kind: InterpretationKind): InterpretationContent {
   const fixture = FIXTURES.find((f) => f.item.slug === slug);
-  if (!fixture) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null };
+  if (!fixture) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null, comments: [] };
   const url = kind === "regulation" ? fixture.item.regulationInterpretationUrl : fixture.item.businessInterpretationUrl;
   const title = kind === "regulation" ? fixture.item.regulationInterpretationTitle : fixture.item.businessInterpretationTitle;
-  if (!url) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null };
+  if (!url) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null, comments: [] };
   if (fixture === INFO && kind === "regulation") {
-    return { kind, state: "unavailable", sourceUrl: url, title, syncedAt: null, stale: false, html: null };
+    return { kind, state: "unavailable", sourceUrl: url, title, syncedAt: null, stale: false, html: null, comments: [] };
   }
   if (fixture === STALE && kind === "regulation") {
-    return { kind, state: "ready", sourceUrl: url, title, syncedAt: OLDER_AT, stale: true, html: "<p>旧快照正文：仍需遵守原要求。</p>" };
+    return { kind, state: "ready", sourceUrl: url, title, syncedAt: OLDER_AT, stale: true, html: "<p>旧快照正文：仍需遵守原要求。</p>", comments: [] };
   }
   if (fixture === DMS && kind === "regulation") {
     return {
       kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false,
       html: "<h2>要点</h2><p>法规解读正文：DMS 摄像头需满足性能要求。</p><table><tbody><tr><td>监测项目</td><td>要求</td></tr></tbody></table>",
+      comments: [{ id: "c-1", quote: "引用片段", content: "这里的表述需要再确认。", solved: false, createdAt: SYNCED_AT }],
     };
   }
   if (fixture === OMS && kind === "business") {
-    return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>业务解读正文：OMS 评价要点。</p>" };
+    return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>业务解读正文：OMS 评价要点。</p>", comments: [] };
   }
-  return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>解读正文快照。</p>" };
+  return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>解读正文快照。</p>", comments: [] };
 }
 
 function listFor(url: URL): ListResult {
@@ -570,10 +571,16 @@ test("the regulation reading tab shows one info bar, the snapshot body and the o
   const tab = $('nav[aria-label="法规详情"] a').filter((_, el) => $(el).text().trim() === "法规解读");
   assert.equal(tab.attr("aria-current"), "page");
   assert.ok(text.includes("法规解读正文：DMS 摄像头需满足性能要求。"));
-  const articlePanel = $(".card").filter((_, el) => $(el).find(".prose").length > 0);
-  assert.equal(articlePanel.length, 1);
-  assert.match(articlePanel.attr("class") ?? "", /w-full/, "the article panel fills the main column instead of stopping at 760px");
-  assert.match(articlePanel.find(".prose").parent().attr("class") ?? "", /mx-auto.*max-w-\[760px\]|max-w-\[760px\].*mx-auto/, "the prose keeps the 760px reading measure centred inside the panel");
+  const prose = $(".prose");
+  assert.equal(prose.length, 1);
+  assert.equal($(".card").filter((_, el) => $(el).find(".prose").length > 0).length, 0, "the article body sits on the page background, without an extra card");
+  assert.match(prose.parent().attr("class") ?? "", /mx-auto.*max-w-\[760px\]|max-w-\[760px\].*mx-auto/, "the prose keeps the 760px reading measure centred in the middle column");
+  assert.ok($('aside[aria-label="文档目录"]').text().includes("要点"), "the reading tab renders the outline from the document headings");
+  const headingId = prose.find("h2").attr("id");
+  assert.ok(headingId && $( `#${headingId}` ).length === 1, "headings carry anchor ids for the outline");
+  assert.ok(text.includes("文档评论"));
+  assert.ok(text.includes("引用片段"));
+  assert.ok(text.includes("这里的表述需要再确认。"));
   assert.ok(text.includes("要点"));
   assert.ok(text.includes("监测项目"));
   assert.ok(text.includes("要求"));

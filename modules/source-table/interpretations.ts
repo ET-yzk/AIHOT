@@ -557,6 +557,83 @@ async function recordDocFailure(url: string, error: string): Promise<void> {
     ON CONFLICT (url) DO UPDATE SET attempted_at = EXCLUDED.attempted_at, error = EXCLUDED.error`;
 }
 
+interface FeishuCommentElement {
+  text_run?: { text?: unknown };
+  docs_link?: { url?: unknown };
+  person?: { name?: unknown };
+}
+
+interface FeishuComment {
+  comment_id?: unknown;
+  quote?: unknown;
+  is_solved?: unknown;
+  create_time?: unknown;
+  reply_list?: { replies?: Array<{ content?: { elements?: FeishuCommentElement[] } }> };
+}
+
+function commentBody(comment: FeishuComment): string {
+  const replies = comment.reply_list?.replies ?? [];
+  return replies
+    .map((reply) =>
+      (reply.content?.elements ?? [])
+        .map((element) => element.text_run?.text ?? element.docs_link?.url ?? element.person?.name ?? "")
+        .map((part) => (typeof part === "string" ? part : ""))
+        .join("")
+        .trim(),
+    )
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+}
+
+async function fetchComments(client: FeishuClient, documentId: string, isWhole: boolean): Promise<FeishuComment[]> {
+  const out: FeishuComment[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const query = new URLSearchParams({ file_type: "docx", is_whole: String(isWhole), page_size: "50" });
+    if (pageToken) query.set("page_token", pageToken);
+    const data = await client.json<{ items?: FeishuComment[]; has_more?: boolean; page_token?: string }>(
+      `/drive/v1/files/${encodeURIComponent(documentId)}/comments?${query}`,
+    );
+    out.push(...(data.items ?? []));
+    if (!data.has_more || !data.page_token) break;
+    pageToken = data.page_token;
+  }
+  return out;
+}
+
+/** 拉取文档的局部评论与全文评论并整体替换到库；失败时保留旧评论。 */
+async function syncDocComments(client: FeishuClient, url: string, documentId: string): Promise<void> {
+  const local = await fetchComments(client, documentId, false);
+  const whole = await fetchComments(client, documentId, true);
+  const byId = new Map<string, FeishuComment>();
+  for (const item of [...local, ...whole]) {
+    if (typeof item.comment_id === "string" && item.comment_id.trim() !== "") byId.set(item.comment_id, item);
+  }
+  const rows: Array<{ id: string; quote: string | null; content: string; solved: boolean; createdAt: string | null }> = [];
+  for (const [id, item] of byId) {
+    const content = commentBody(item);
+    if (!content) continue;
+    const quote = typeof item.quote === "string" ? docTitle(item.quote) : null;
+    const createTime = typeof item.create_time === "number" && Number.isFinite(item.create_time) ? item.create_time : null;
+    rows.push({
+      id,
+      quote,
+      content,
+      solved: Boolean(item.is_solved),
+      createdAt: createTime === null ? null : new Date(createTime * 1000).toISOString(),
+    });
+  }
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM source_table_doc_comments WHERE url = ${url}`;
+    for (const row of rows) {
+      await tx`
+        INSERT INTO source_table_doc_comments (url, comment_id, quote, content, is_solved, created_at, synced_at)
+        VALUES (${url}, ${row.id}, ${row.quote}, ${row.content}, ${row.solved}, ${row.createdAt}, now())`;
+    }
+  });
+}
+
 async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef): Promise<void> {
   const [cached] = await sql<{ revision_id: string | null; content_html: string | null }[]>`
     SELECT revision_id, content_html FROM source_table_docs WHERE url = ${url}`;
@@ -566,6 +643,12 @@ async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef):
     INSERT INTO source_table_docs (url, title, attempted_at)
     VALUES (${url}, ${title}, now())
     ON CONFLICT (url) DO UPDATE SET title = COALESCE(EXCLUDED.title, source_table_docs.title)`;
+  // 评论与正文解耦：revision 未变也刷新评论；评论接口失败不影响文档快照状态。
+  try {
+    await syncDocComments(client, url, documentId);
+  } catch {
+    // 评论只是阅读页的补充信息，失败保留上一轮结果。
+  }
   if (cached?.content_html && cached.revision_id === revisionId) return;
   const blocks = await fetchBlocks(client, documentId, revisionId);
   const imageUrls = await downloadImages(client, blocks);

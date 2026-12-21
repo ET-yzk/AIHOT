@@ -34,6 +34,7 @@ function fakeFeishu(
   docs: Record<string, FakeDoc>,
   wiki: Record<string, { obj_type: string; obj_token: string; title?: string }> = {},
   images: Record<string, FakeImage | (() => FakeImage)> = {},
+  comments: Record<string, Array<Record<string, unknown>>> = {},
 ) {
   const calls: string[] = [];
   const fetchImpl = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -67,6 +68,14 @@ function fakeFeishu(
         code: 0,
         data: { items: pages[page] ?? [], has_more: more, ...(more ? { page_token: String(page + 1) } : {}) },
       });
+    }
+    const commentsMatch = /^\/open-apis\/drive\/v1\/files\/([^/]+)\/comments$/.exec(pathname);
+    if (commentsMatch) {
+      const documentId = decodeURIComponent(commentsMatch[1]!);
+      if (documentId === "COMMENTS_FAIL") return jsonResponse({ code: 1770032, msg: "forBidden" }, 403);
+      const whole = url.searchParams.get("is_whole") === "true";
+      const items = (comments[documentId] ?? []).filter((item) => Boolean(item.is_whole) === whole);
+      return jsonResponse({ code: 0, data: { items, has_more: false } });
     }
     const mediaMatch = /^\/open-apis\/drive\/v1\/medias\/([^/]+)\/download$/.exec(pathname);
     if (mediaMatch) {
@@ -104,6 +113,7 @@ before(async () => {
   await sql`DELETE FROM source_table_slug_aliases`;
   await sql`DELETE FROM source_table_docs`;
   await sql`DELETE FROM source_table_doc_assets`;
+  await sql`DELETE FROM source_table_doc_comments`;
 });
 
 after(async () => {
@@ -270,6 +280,55 @@ test("同步文档快照：清洗危险 HTML、缓存白名单图片、跳过相
   assert.equal(kept!.content_html, html);
   assert.equal(String(kept!.synced_at), String(row!.synced_at));
   assert.match(kept!.error ?? "", /permission denied/);
+});
+
+test("同步文档评论：局部与全文评论合并、重复同步整体替换、评论失败不影响文档快照", async () => {
+  const docComments: Record<string, Array<Record<string, unknown>>> = {
+    DC: [
+      {
+        comment_id: "c-local", is_whole: false, is_solved: false, create_time: 1789456663, quote: " M、N 类车辆",
+        reply_list: { replies: [{ content: { elements: [{ text_run: { text: "载客及载货车辆" } }] } }] },
+      },
+      {
+        comment_id: "c-whole", is_whole: true, is_solved: true, create_time: 1789456700, quote: null,
+        reply_list: { replies: [{ content: { elements: [{ text_run: { text: "全文评论" } }] } }] },
+      },
+    ],
+  };
+  const { fetchImpl } = fakeFeishu(
+    {
+      DC: { revision: () => "1", title: "评论测试文档", blockPages: () => [[blockPage(["p"]), paraBlock("p", "正文内容")]] },
+      COMMENTS_FAIL: { revision: () => "1", title: "评论失败文档", blockPages: () => [[blockPage(["p"]), paraBlock("p", "仍可同步正文")]] },
+    },
+    {},
+    {},
+    docComments,
+  );
+  const url = "https://demo.feishu.cn/docx/DC";
+  const first = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assert.deepEqual(first, { processed: 1, failed: 0 });
+  const rows = await sql<{ comment_id: string; quote: string | null; content: string; is_solved: boolean; created_at: Date | string | null }[]>`
+    SELECT comment_id, quote, content, is_solved, created_at FROM source_table_doc_comments WHERE url = ${url} ORDER BY comment_id`;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => [row.comment_id, row.quote, row.content, row.is_solved]), [
+    ["c-local", "M、N 类车辆", "载客及载货车辆", false],
+    ["c-whole", null, "全文评论", true],
+  ]);
+  assert.ok(rows[0]!.created_at);
+
+  docComments.DC = [];
+  const again = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assert.deepEqual(again, { processed: 1, failed: 0 });
+  assert.equal((await sql`SELECT 1 FROM source_table_doc_comments WHERE url = ${url}`).length, 0, "再次同步会整体替换评论");
+
+  const failUrl = "https://demo.feishu.cn/docx/COMMENTS_FAIL";
+  const failedComments = await syncInterpretationDocs([failUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assert.deepEqual(failedComments, { processed: 1, failed: 0 }, "评论失败不把文档记为失败");
+  const [docRow] = await sql<{ title: string | null; content_html: string | null; error: string | null }[]>`
+    SELECT title, content_html, error FROM source_table_docs WHERE url = ${failUrl}`;
+  assert.equal(docRow!.title, "评论失败文档");
+  assert.ok(docRow!.content_html?.includes("仍可同步正文"));
+  assert.equal(docRow!.error, null);
 });
 
 test("不支持链接不发请求；wiki 解析 docx；空文档记为不可用", async () => {

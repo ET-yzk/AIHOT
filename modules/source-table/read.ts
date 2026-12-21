@@ -326,9 +326,19 @@ export interface InterpretationSummary {
   stale: boolean;
 }
 
+export interface DocComment {
+  id: string;
+  quote: string | null;
+  content: string;
+  solved: boolean;
+  createdAt: string | null;
+}
+
 export interface InterpretationContent extends InterpretationSummary {
   kind: InterpretationKind;
   html: string | null;
+  /** 飞书文档评论（随文档快照同步）；没有评论时为空数组。 */
+  comments: DocComment[];
 }
 
 interface DocStateRow {
@@ -506,16 +516,38 @@ export async function loadRow(slug: string): Promise<SourceTableDetail | null> {
   };
 }
 
+interface CommentRow {
+  comment_id: string;
+  quote: string | null;
+  content: string;
+  is_solved: boolean;
+  created_at: Date | string | null;
+}
+
+async function loadComments(url: string): Promise<DocComment[]> {
+  const rows = await sql<CommentRow[]>`
+    SELECT comment_id, quote, content, is_solved, created_at FROM source_table_doc_comments
+    WHERE url = ${url}
+    ORDER BY created_at ASC NULLS LAST, comment_id ASC`;
+  return rows.map((comment) => ({
+    id: comment.comment_id,
+    quote: comment.quote,
+    content: comment.content,
+    solved: comment.is_solved,
+    createdAt: isoText(comment.created_at),
+  }));
+}
+
 /** The reading tab's document: HTML only when a snapshot is ready; otherwise the state explains the fallback. */
 export async function loadInterpretation(slug: string, kind: InterpretationKind): Promise<InterpretationContent | null> {
   const row = await findLinkRow(slug);
   if (!row) return null;
   const sourceUrl = kind === "regulation" ? row.regulation_interpretation_url : row.business_interpretation_url;
-  if (!sourceUrl) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null };
+  if (!sourceUrl) return { kind, state: "empty", sourceUrl: null, title: null, syncedAt: null, stale: false, html: null, comments: [] };
   const [doc] = await sql<DocStateRow[]>`
     SELECT url, title, content_html, synced_at, error FROM source_table_docs WHERE url = ${sourceUrl}`;
   const summary = summaryFor(sourceUrl, doc);
-  return { kind, ...summary, html: summary.state === "ready" ? doc!.content_html : null };
+  return { kind, ...summary, html: summary.state === "ready" ? doc!.content_html : null, comments: await loadComments(sourceUrl) };
 }
 
 export interface DocAsset {
