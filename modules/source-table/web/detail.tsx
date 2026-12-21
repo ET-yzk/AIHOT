@@ -298,8 +298,10 @@ export default function SourceTableDetailPage() {
             <div className="flex min-w-0 flex-col">
               <ReadingInfoBar state={tab === "regulation" ? data.regulationInterpretationState : data.businessInterpretationState} owners={data.owners} content={interpretation} showLink />
               {interpretation?.state === "ready" && interpretation.html ? (
-                <div className="mt-6 max-w-[760px]">
-                  <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
+                <div className="card mt-6 w-full px-4 py-6 sm:px-8 sm:py-9 lg:px-12 lg:py-12">
+                  <div className="mx-auto w-full max-w-[760px]">
+                    <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
+                  </div>
                 </div>
               ) : interpretation?.state === "unavailable" || interpretation === null ? (
                 <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">

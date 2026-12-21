@@ -570,6 +570,10 @@ test("the regulation reading tab shows one info bar, the snapshot body and the o
   const tab = $('nav[aria-label="法规详情"] a').filter((_, el) => $(el).text().trim() === "法规解读");
   assert.equal(tab.attr("aria-current"), "page");
   assert.ok(text.includes("法规解读正文：DMS 摄像头需满足性能要求。"));
+  const articlePanel = $(".card").filter((_, el) => $(el).find(".prose").length > 0);
+  assert.equal(articlePanel.length, 1);
+  assert.match(articlePanel.attr("class") ?? "", /w-full/, "the article panel fills the main column instead of stopping at 760px");
+  assert.match(articlePanel.find(".prose").parent().attr("class") ?? "", /mx-auto.*max-w-\[760px\]|max-w-\[760px\].*mx-auto/, "the prose keeps the 760px reading measure centred inside the panel");
   assert.ok(text.includes("要点"));
   assert.ok(text.includes("监测项目"));
   assert.ok(text.includes("要求"));
