@@ -98,9 +98,10 @@ export function MoreLink({ to, children, size = "sm", className = "" }: { to: st
 }
 
 /** Quiet empty / unavailable state inside a card or list. */
-export function EmptyState({ title, children, action }: { title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ title, children, action, icon }: { title: ReactNode; children?: ReactNode; action?: ReactNode; icon?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
+      {icon && <div aria-hidden="true" className="mb-4 grid size-12 place-items-center rounded-full bg-bg-muted text-ink-4">{icon}</div>}
       <div className="text-ui-body font-semibold text-ink-2">{title}</div>
       {children && <p className="mt-1.5 max-w-sm text-ui-label leading-relaxed text-ink-4">{children}</p>}
       {action && <div className="mt-4">{action}</div>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link, redirect, useLoaderData } from "react-router";
-import { IconExternal } from "../../../apps/web/app/components/icons";
+import { IconDoc, IconExternal } from "../../../apps/web/app/components/icons";
 import type { Screen } from "../../../apps/web/app/components/shell/screens";
 import { EmptyState } from "../../../apps/web/app/components/ui/Page";
 import { PillTabs } from "../../../apps/web/app/components/ui/Tabs";
@@ -294,22 +294,36 @@ export default function SourceTableDetailPage() {
       ) : (
         <>
           <div ref={readingScroll} className="min-h-0 lg:flex lg:flex-1 lg:flex-col lg:overflow-y-auto">
-            <div className="mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 side:grid-cols-[minmax(0,1fr)_280px] side:gap-10">
-            <div className="min-w-0">
+            <div className="mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 lg:min-h-full side:grid-cols-[minmax(0,1fr)_280px] side:gap-10">
+            <div className="flex min-w-0 flex-col">
               <ReadingInfoBar state={tab === "regulation" ? data.regulationInterpretationState : data.businessInterpretationState} owners={data.owners} content={interpretation} showLink />
               {interpretation?.state === "ready" && interpretation.html ? (
                 <div className="mt-6 max-w-[760px]">
                   <ArticleBody html={interpretation.html} bodyKey={`${data.slug}:${tab}:${interpretation.syncedAt ?? ""}`} />
                 </div>
               ) : interpretation?.state === "unavailable" || interpretation === null ? (
-                <div className="mt-6 max-w-[760px] card">
-                  <EmptyState title="暂时无法在站内打开这份文档">
-                    可以点击上方「打开飞书原文 ↗」前往飞书阅读。
+                <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
+                  <EmptyState
+                    icon={<IconDoc size={22} />}
+                    title="暂时无法在站内打开这份文档"
+                    action={interpretation?.sourceUrl ? (
+                      <a
+                        href={interpretation.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-control bg-accent px-3.5 text-ui-label text-accent-contrast transition-colors hover:bg-accent-ink"
+                      >
+                        打开飞书原文
+                        <IconExternal size={13} />
+                      </a>
+                    ) : undefined}
+                  >
+                    这份文档暂时没有可用的站内快照，可以前往飞书查看原文。
                   </EmptyState>
                 </div>
               ) : (
-                <div className="mt-6 max-w-[760px] card">
-                  <EmptyState title={tab === "regulation" ? "暂无法规解读" : "暂无业务解读"}>
+                <div className="mt-6 card flex min-h-[260px] flex-1 items-center justify-center">
+                  <EmptyState icon={<IconDoc size={22} />} title={tab === "regulation" ? "暂无法规解读" : "暂无业务解读"}>
                     {tab === "regulation" ? "这条法规还没有提供法规解读链接。" : "这条法规还没有提供业务解读链接。"}
                   </EmptyState>
                 </div>

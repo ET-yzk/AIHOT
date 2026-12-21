@@ -596,6 +596,9 @@ test("the business tab without a link shows its natural empty state and keeps th
   const text = $("body").text();
   assert.ok(text.includes("暂无业务解读"));
   assert.ok(text.includes("这条法规还没有提供业务解读链接。"));
+  const emptyPanel = $(".card").filter((_, el) => $(el).text().includes("暂无业务解读"));
+  assert.equal(emptyPanel.length, 1);
+  assert.match(emptyPanel.attr("class") ?? "", /flex-1/, "the natural empty state fills the main column too");
   assert.ok(text.includes("负责人：张三"));
   assert.ok(text.includes("未解读"), "the business tab reads the business status, not the regulation one");
   assert.ok(!text.includes("AI 解读 · 待审核"));
@@ -609,9 +612,14 @@ test("a linked document without a snapshot falls back to the Feishu link without
   const $ = cheerio.load(await res.text());
   const text = $("body").text();
   assert.ok(text.includes("暂时无法在站内打开这份文档"));
-  assert.ok(text.includes("可以点击上方「打开飞书原文 ↗」前往飞书阅读。"));
-  assert.equal(linkHrefs($, "打开飞书原文 ↗").length, 1);
+  assert.ok(text.includes("这份文档暂时没有可用的站内快照，可以前往飞书查看原文。"));
+  assert.equal(linkHrefs($, "打开飞书原文 ↗").length, 1, "the info bar keeps its external link");
   assert.ok(linkHrefs($, "打开飞书原文 ↗").includes(REG_INFO));
+  assert.deepEqual(linkHrefs($, "打开飞书原文"), [REG_INFO], "the empty state panel offers its own external action");
+  const fallbackPanel = $(".card").filter((_, el) => $(el).text().includes("暂时无法在站内打开这份文档"));
+  assert.equal(fallbackPanel.length, 1);
+  assert.match(fallbackPanel.attr("class") ?? "", /flex-1/, "the fallback panel fills the main column instead of stopping at 760px");
+  assert.ok((fallbackPanel.find("svg").length ?? 0) > 0, "the fallback panel carries a document icon");
   assert.ok(text.includes("未解读"));
 });
 
