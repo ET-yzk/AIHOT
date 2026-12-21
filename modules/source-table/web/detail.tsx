@@ -3,17 +3,16 @@ import { Link, redirect, useLoaderData } from "react-router";
 import { IconDoc, IconExternal } from "../../../apps/web/app/components/icons";
 import type { Screen } from "../../../apps/web/app/components/shell/screens";
 import { EmptyState } from "../../../apps/web/app/components/ui/Page";
-import { PillTabs } from "../../../apps/web/app/components/ui/Tabs";
 import { ArticleBody } from "../../../apps/web/app/features/item/ArticleBody";
 import { cachedPage, loadOr404, pageHeaders } from "../../../apps/web/app/lib/api.server";
 import { pageMeta } from "../../../apps/web/app/lib/seo";
 import type { InterpretationContent, SourceTableDetail, SourceTableField } from "../read.ts";
+import { DetailHeader } from "./header.tsx";
 import { DocOutline, buildOutline, type OutlineItem } from "./outline.tsx";
 import {
   FieldRow,
   InterpretationBadge,
   LifecycleBadge,
-  NeutralBadge,
   SyncBand,
   TagList,
   dateText,
@@ -154,10 +153,8 @@ function ReadingInfoBar({
 
 export default function SourceTableDetailPage() {
   const { data, tab, interpretation, outline } = useLoaderData<DetailLoaderData>();
-  const readingScroll = useRef<HTMLDivElement>(null);
+  const contentScroll = useRef<HTMLDivElement>(null);
   const reading = tab !== "basic";
-  const [collapsed, setCollapsed] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState(outline[0]?.id ?? "");
 
   useEffect(() => {
@@ -165,37 +162,31 @@ export default function SourceTableDetailPage() {
   }, [outline]);
 
   useEffect(() => {
-    if (!reading) return;
-    readingScroll.current?.scrollTo({ top: 0 });
+    contentScroll.current?.scrollTo({ top: 0 });
     window.scrollTo({ top: 0 });
-    setCollapsed(false);
-    setScrolled(false);
-  }, [tab, data.slug, reading]);
+  }, [tab, data.slug]);
 
-  // 滚动阅读区时：头部收缩为紧凑一行、打开顶部渐隐过渡，并同步左侧目录当前章节。
+  // 滚动阅读区时同步左侧目录当前章节（头部收缩由 DetailHeader 监听同一个滚动容器）。
   useEffect(() => {
     if (!reading) return;
-    const scroller = readingScroll.current;
+    const scroller = contentScroll.current;
     if (!scroller) return;
     let raf = 0;
     const update = () => {
       raf = 0;
+      if (outline.length === 0) return;
       const top = scroller.scrollTop;
-      setScrolled(top > 2);
-      setCollapsed(top > 56);
-      if (outline.length > 0) {
-        const line = top + 120;
-        const base = scroller.getBoundingClientRect().top;
-        let current = outline[0]!.id;
-        for (const item of outline) {
-          const el = scroller.querySelector<HTMLElement>(`#${item.id}`);
-          if (!el) continue;
-          const at = el.getBoundingClientRect().top - base + top;
-          if (at <= line) current = item.id;
-          else break;
-        }
-        setActiveSection((prev) => (prev === current ? prev : current));
+      const line = top + 120;
+      const base = scroller.getBoundingClientRect().top;
+      let current = outline[0]!.id;
+      for (const item of outline) {
+        const el = scroller.querySelector<HTMLElement>(`#${item.id}`);
+        if (!el) continue;
+        const at = el.getBoundingClientRect().top - base + top;
+        if (at <= line) current = item.id;
+        else break;
       }
+      setActiveSection((prev) => (prev === current ? prev : current));
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update);
@@ -206,10 +197,10 @@ export default function SourceTableDetailPage() {
       scroller.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [reading, outline]);
+  }, [reading, outline, tab, data.slug]);
 
   const jumpTo = (id: string) => {
-    const scroller = readingScroll.current;
+    const scroller = contentScroll.current;
     const target = document.getElementById(id);
     if (!scroller || !target) return;
     const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 20;
@@ -232,92 +223,25 @@ export default function SourceTableDetailPage() {
   const otherKind = tab === "regulation" ? "business" : "regulation";
   const otherLabel = otherKind === "regulation" ? "法规解读" : "业务解读";
   const originUrl = typeof origin?.value === "string" ? origin.value : null;
-  const expandedIdentity = (
-    <>
-      <p className="num text-ui-caption-lg text-ink-3">{data.code ?? "—"}</p>
-      <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{data.title}</h1>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-label text-ink-3">
-        <LifecycleBadge value={data.lifecycle} size="lg" />
-        <NeutralBadge value={data.certType} size="lg" />
-        <span>{data.region ?? "—"}</span>
-        {originUrl ? (
-          <a
-            href={originUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            tabIndex={reading && collapsed ? -1 : undefined}
-            className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2.5 text-ui-label font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
-          >
-            打开原文
-            <IconExternal size={13} className="shrink-0" />
-          </a>
-        ) : null}
-      </div>
-    </>
-  );
 
   return (
-    <article className={`pb-2 lg:-mb-[4rem] lg:pb-0 ${reading ? "lg:flex lg:h-[calc(100dvh-2rem)] lg:flex-col" : ""}`}>
-      <div className={`relative z-20 bg-bg ${reading ? "shrink-0" : ""}`}>
-        <Link to="/sources" className="inline-flex items-center gap-1 text-ui-caption-lg text-ink-4 hover:text-accent">‹ 返回法规信源</Link>
-
-        <header className={reading ? "mt-2" : "mt-3"}>
-          {reading ? (
-            <>
-              <div
-                aria-hidden={collapsed}
-                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
-              >
-                <div className="min-h-0 overflow-hidden">{expandedIdentity}</div>
-              </div>
-              <div
-                aria-hidden={!collapsed}
-                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
-              >
-                <div className="min-h-0 overflow-hidden">
-                  <div className="flex h-[22px] items-center gap-2 text-ui-caption-lg text-ink-3">
-                    <span className="num shrink-0 whitespace-nowrap">{data.code ?? "—"}</span>
-                    <span className="min-w-0 flex-1 truncate text-ui-caption-lg font-medium text-ink" title={data.title}>{data.title}</span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <LifecycleBadge value={data.lifecycle} />
-                      <NeutralBadge value={data.certType} />
-                      <span className="whitespace-nowrap">{data.region ?? "—"}</span>
-                      {originUrl ? (
-                        <a
-                          href={originUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          tabIndex={collapsed ? undefined : -1}
-                          className="inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line-strong bg-surface px-2 text-ui-caption-sm font-medium leading-none text-ink-2 transition-colors hover:border-accent hover:text-accent"
-                        >
-                          打开原文
-                          <IconExternal size={11} className="shrink-0" />
-                        </a>
-                      ) : null}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : (
-            expandedIdentity
-          )}
-        </header>
-
-        <div className={`transition-[margin] duration-300 ease-out ${reading ? (collapsed ? "mt-2" : "mt-5") : "mt-5"}`}>
-          <PillTabs items={tabs} active={tab} layoutId="source-detail-tab" label="法规详情" size="md" />
-        </div>
-
-        {reading && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-x-0 top-full z-20 h-6 bg-gradient-to-b from-bg to-transparent transition-opacity duration-300 ${scrolled ? "opacity-100" : "opacity-0"}`}
-          />
-        )}
-      </div>
+    <article className="pb-2 lg:-mb-[4rem] lg:pb-0 lg:flex lg:h-[calc(100dvh-2rem)] lg:flex-col">
+      <DetailHeader
+        code={data.code}
+        title={data.title}
+        lifecycle={data.lifecycle}
+        certType={data.certType}
+        region={data.region}
+        originUrl={originUrl}
+        tabs={tabs}
+        activeTab={tab}
+        scrollRef={contentScroll}
+        resetKey={`${data.slug}:${tab}`}
+      />
 
       {tab === "basic" ? (
-        <>
+        <div ref={contentScroll} className="min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-4">
+          <div className="pb-2">
           <section className="mt-6">
             <h2 className="text-ui-label font-semibold tracking-[0.04em] text-ink-4">摘要与影响</h2>
             <p className="mt-3 text-ui-body leading-[1.8] text-ink-2">{summary?.value ?? <span className="text-ink-4">—</span>}</p>
@@ -404,11 +328,11 @@ export default function SourceTableDetailPage() {
           </details>
 
           <SyncBand sync={data.sync} updatedAt={data.updatedOn} />
-        </>
+          </div>
+        </div>
       ) : (
         <>
-          <div className="relative min-h-0 lg:flex lg:flex-1 lg:flex-col">
-            <div ref={readingScroll} className="min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-4">
+          <div ref={contentScroll} className="min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-4">
               <div className={`mx-auto grid w-full max-w-[var(--page-max-reading)] gap-6 pt-5 pb-3 lg:min-h-full side:grid-cols-[minmax(0,1fr)_280px] side:gap-10 ${outline.length > 0 ? "2xl:grid-cols-[200px_minmax(0,1fr)_280px]" : ""}`}>
                 {outline.length > 0 && (
                   <DocOutline items={outline} title={interpretation?.title ?? data.title} activeId={activeSection} onJump={jumpTo} />
@@ -500,7 +424,6 @@ export default function SourceTableDetailPage() {
                 </aside>
               </div>
             </div>
-          </div>
           <div className="mx-auto w-full max-w-[var(--page-max-reading)] shrink-0">
             <SyncBand sync={data.sync} updatedAt={data.updatedOn} />
           </div>

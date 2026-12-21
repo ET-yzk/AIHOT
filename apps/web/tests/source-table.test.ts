@@ -203,12 +203,12 @@ function interpretationFor(slug: string, kind: InterpretationKind): Interpretati
   if (fixture === DMS && kind === "regulation") {
     return {
       kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false,
-      html: "<h2>要点</h2><p>法规解读正文：DMS 摄像头需满足性能要求。</p><table><tbody><tr><td>监测项目</td><td>要求</td></tr></tbody></table>",
+      html: "<h2>要点</h2><p>法规解读正文：DMS 摄像头需满足性能要求。</p><table><tbody><tr><td>监测项目</td><td>要求</td></tr></tbody></table>" + "<p>补充说明：用于验证长文阅读时滚动收缩头部与目录高亮。</p>".repeat(24),
       comments: [{ id: "c-1", quote: "引用片段", content: "这里的表述需要再确认。", solved: false, createdAt: SYNCED_AT }],
     };
   }
   if (fixture === OMS && kind === "business") {
-    return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>业务解读正文：OMS 评价要点。</p>", comments: [] };
+    return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>业务解读正文：OMS 评价要点。</p>" + "<p>补充说明：用于验证长文阅读时滚动收缩头部。</p>".repeat(24), comments: [] };
   }
   return { kind, state: "ready", sourceUrl: url, title, syncedAt: SYNCED_AT, stale: false, html: "<p>解读正文快照。</p>", comments: [] };
 }
@@ -519,6 +519,7 @@ test("the basic detail tab shows identity, the interpretation block and folded m
   const $ = cheerio.load(await res.text());
   const text = $("body").text();
   assert.ok($("h1").text().includes("驾驶员监测系统技术要求"));
+  assert.equal($("header").attr("data-collapsed"), "false", "the basic tab shares the collapsible header component");
   assert.ok(text.includes("GB/T 12345-2025"));
 
   const tabs = $('nav[aria-label="法规详情"] a');
@@ -927,4 +928,24 @@ test("the detail tabs switch through the URL and the sidebar links to the other 
     await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe(null);
     await expect(page.getByText("摘要与影响")).toBeVisible();
   });
+});
+
+test("the shared scroll-collapsing header applies to all three detail tabs", async () => {
+  const context = await chrome.newContext({ viewport: { width: 1280, height: 560 } });
+  const page = await context.newPage();
+  try {
+    for (const path of ["/sources/gb-dms-001", "/sources/gb-dms-001?tab=regulation", "/sources/gd-oms-002?tab=business"]) {
+      await visit(page, `${origin}${path}`);
+      const header = page.locator("article header").first();
+      await expect(header).toHaveAttribute("data-collapsed", "false");
+      const scroller = page.locator("article div[class*='overflow-y-auto']").first();
+      await scroller.evaluate((el) => { el.scrollTop = 160; });
+      await expect(header).toHaveAttribute("data-collapsed", "true");
+      await expect(header.locator("a", { hasText: "打开原文" }).last()).toBeVisible();
+      await scroller.evaluate((el) => { el.scrollTop = 0; });
+      await expect(header).toHaveAttribute("data-collapsed", "false");
+    }
+  } finally {
+    await context.close();
+  }
 });
