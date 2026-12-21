@@ -118,15 +118,16 @@ export function meta() {
 
 /**
  * Six columns without sideways scrolling at 1280. The three metadata columns stay fixed (342px);
- * the rest is split 36/32/32 between 法规 and the two 解读 columns, so extra width on wide screens
+ * the remaining width is split 36/32/32 between 法规 and the two 解读 columns (browser scales the
+ * percentage weights against what is left after the fixed columns), so extra width on wide screens
  * goes to the document names instead of piling up as blank space in the 法规 column.
  */
 function Columns() {
   return (
     <colgroup>
-      <col style={{ width: "calc(36% - 123.1px)" }} />
-      <col style={{ width: "calc(32% - 109.4px)" }} />
-      <col style={{ width: "calc(32% - 109.4px)" }} />
+      <col className="w-[28.7%]" />
+      <col className="w-[25.5%]" />
+      <col className="w-[25.5%]" />
       <col className="w-[88px]" />
       <col className="w-[104px]" />
       <col className="w-[150px]" />

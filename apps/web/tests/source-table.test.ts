@@ -355,9 +355,9 @@ test("the list page sends the defaults to the API and renders the five groups, t
   assert.deepEqual(headers, ["法规", "法规解读", "业务解读", "地区", "生命周期", "业务分类"]);
   const colStyles = $("table colgroup col").map((_, el) => $(el).attr("style") ?? $(el).attr("class") ?? "").get();
   assert.equal(colStyles.length, 6);
-  assert.match(colStyles[0] ?? "", /36%/, "wide-screen width is shared with the interpretation columns instead of all going to the regulation column");
-  assert.match(colStyles[1] ?? "", /32%/);
-  assert.match(colStyles[2] ?? "", /32%/);
+  assert.match(colStyles[0] ?? "", /28\.7%/, "wide-screen width is shared with the interpretation columns instead of all going to the regulation column");
+  assert.match(colStyles[1] ?? "", /25\.5%/);
+  assert.match(colStyles[2] ?? "", /25\.5%/);
   assert.equal($("table tbody tr").filter((_, el) => $(el).text().includes("GB/T 12345-2025")).find("td").length, 6);
   const firstCard = $("ul li.card").first();
   assert.ok(firstCard.text().includes("驾驶员监测系统技术要求"));
