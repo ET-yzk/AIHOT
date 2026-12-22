@@ -10,6 +10,13 @@ import type {
   ListResult, SourceTableDetail, SourceTableItem, SourceTableSync,
 } from "../../../modules/source-table/read.ts";
 import { nextCollapsedState } from "../../../modules/source-table/web/header-state.ts";
+import {
+  DEFAULT_SOURCE_LIST_STATE,
+  SOURCE_LIST_PREFS_KEY,
+  listStateToSearchParams,
+  normalizeSourceListState,
+  stateFromSearchParams,
+} from "../../../modules/source-table/web/list-prefs.ts";
 import { fakeApi, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const SYNCED_AT = "2026-12-17T02:23:00.000Z";
@@ -1184,4 +1191,139 @@ test("a short page at a tall viewport does not flicker when scrolled to the bott
   } finally {
     await context.close();
   }
+});
+
+test("source list preferences normalize invalid values and round-trip through the URL", () => {
+  const parsed = stateFromSearchParams(new URLSearchParams(
+    "group=all&vehicle=all&market=overseas&interpretation=ai&q=" + encodeURIComponent("安全") +
+    "&lifecycle=" + encodeURIComponent("正式发布") + "&lifecycle=" + encodeURIComponent("正式发布") +
+    "&business=DMS&sort=published&size=15&page=3",
+  ));
+  assert.deepEqual(parsed, {
+    ...DEFAULT_SOURCE_LIST_STATE,
+    group: "all",
+    vehicle: "all",
+    market: "overseas",
+    interpretation: "ai",
+    q: "安全",
+    lifecycle: ["正式发布"],
+    business: ["DMS"],
+    sort: "published",
+    size: 15,
+  });
+  const query = listStateToSearchParams(parsed);
+  assert.equal(query.get("page"), null, "page numbers are not persisted");
+  assert.deepEqual([...query.keys()], ["group", "vehicle", "market", "interpretation", "q", "lifecycle", "business", "sort", "size"]);
+  const invalid = normalizeSourceListState({
+    group: "bogus", vehicle: "boat", market: "mars", interpretation: "weird", q: 123,
+    lifecycle: [1, " ", "x"], cert: "not-array", sort: "bogus", size: 999,
+  });
+  assert.deepEqual(invalid, { ...DEFAULT_SOURCE_LIST_STATE, lifecycle: ["x"] });
+  assert.equal(listStateToSearchParams(DEFAULT_SOURCE_LIST_STATE).toString(), "");
+});
+
+test("the list view is remembered in localStorage and restored when returning to a bare /sources", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources`);
+    await page.getByRole("link", { name: "ALL", exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("group") === "all");
+    await page.getByRole("radiogroup", { name: "地区" }).getByText("海外", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("market") === "overseas");
+    await page.getByRole("radiogroup", { name: "车型分类" }).getByText("全部", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("vehicle") === "all");
+    await page.getByRole("radiogroup", { name: "解读状态" }).getByText("AI解读", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("interpretation") === "ai");
+    await page.getByRole("combobox", { name: "排序" }).selectOption("published");
+    await page.waitForURL((url) => url.searchParams.get("sort") === "published");
+    await page.locator("summary").filter({ hasText: "高级筛选" }).click();
+    const panel = page.locator("details").filter({ hasText: "业务分类" });
+    await panel.getByText("正式发布", { exact: true }).click();
+    await panel.getByRole("button", { name: "查看结果" }).click();
+    await page.waitForURL((url) => url.searchParams.get("lifecycle") === "正式发布");
+    await page.getByRole("link", { name: "每页 15 条" }).click();
+    await page.waitForURL((url) => url.searchParams.get("size") === "15");
+    const search = page.getByPlaceholder("搜索法规编号、名称、发布机构…");
+    await search.fill("安全");
+    await search.press("Enter");
+    await page.waitForURL((url) => url.searchParams.get("q") === "安全");
+    await page.waitForFunction((key) => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        return saved?.q === "安全" && saved?.size === 15 && saved?.lifecycle?.[0] === "正式发布";
+      } catch {
+        return false;
+      }
+    }, SOURCE_LIST_PREFS_KEY);
+    const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), SOURCE_LIST_PREFS_KEY);
+    assert.deepEqual(stored, {
+      version: 1, group: "all", vehicle: "all", market: "overseas", interpretation: "ai", q: "安全",
+      lifecycle: ["正式发布"], cert: [], business: [], archived: [], sort: "published", size: 15,
+    });
+    assert.equal("page" in stored, false, "page numbers are not persisted");
+
+    await page.locator('table tbody a[href="/sources/eu-gsr"]').click();
+    await page.waitForURL((url) => url.pathname === "/sources/eu-gsr");
+    await page.getByRole("link", { name: /返回法规信源/ }).click();
+    await page.waitForURL((url) =>
+      url.pathname === "/sources" &&
+      url.searchParams.get("group") === "all" &&
+      url.searchParams.get("vehicle") === "all" &&
+      url.searchParams.get("market") === "overseas" &&
+      url.searchParams.get("interpretation") === "ai" &&
+      url.searchParams.get("q") === "安全" &&
+      url.searchParams.get("lifecycle") === "正式发布" &&
+      url.searchParams.get("sort") === "published" &&
+      url.searchParams.get("size") === "15",
+    );
+    await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "海外" })).toBeChecked();
+    await expect(page.getByRole("radiogroup", { name: "车型分类" }).getByRole("radio", { name: "全部" })).toBeChecked();
+    await expect(page.getByRole("radiogroup", { name: "解读状态" }).getByRole("radio", { name: "AI解读" })).toBeChecked();
+    await expect(page.getByRole("combobox", { name: "排序" })).toHaveValue("published");
+    await expect(page.getByPlaceholder("搜索法规编号、名称、发布机构…")).toHaveValue("安全");
+    await expect(page.getByRole("link", { name: "正式发布", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "每页 15 条" })).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('nav[aria-label="业务分组"] a[aria-current="page"]')).toHaveText("ALL");
+  });
+});
+
+test("resetting filters or clearing the last condition updates the remembered view", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?group=all&market=overseas&interpretation=ai`);
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.group, SOURCE_LIST_PREFS_KEY)).toBe("all");
+    await page.getByRole("link", { name: "重置筛选" }).click();
+    await page.waitForURL((url) => url.pathname === "/sources" && url.search === "");
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.group, SOURCE_LIST_PREFS_KEY)).toBe("incabin");
+    await page.goto(`${origin}/sources/gb-dms-001`);
+    await page.getByRole("link", { name: /返回法规信源/ }).click();
+    await page.waitForURL((url) => url.pathname === "/sources" && url.search === "");
+    await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "中国" })).toBeChecked();
+    await expect(page.locator('nav[aria-label="业务分组"] a[aria-current="page"]')).toHaveText("InCabin");
+
+    await visit(page, `${origin}/sources?q=${encodeURIComponent("监测")}`);
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.q, SOURCE_LIST_PREFS_KEY)).toBe("监测");
+    await page.getByRole("link", { name: /搜索：监测/ }).click();
+    await page.waitForURL((url) => url.pathname === "/sources" && url.search === "");
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.q, SOURCE_LIST_PREFS_KEY)).toBe("");
+    await page.goto(`${origin}/sources/gb-dms-001`);
+    await page.getByRole("link", { name: /返回法规信源/ }).click();
+    await page.waitForURL((url) => url.pathname === "/sources" && url.search === "");
+    await expect(page.getByPlaceholder("搜索法规编号、名称、发布机构…")).toHaveValue("");
+  });
+});
+
+test("explicit URLs win over saved preferences and damaged storage falls back to defaults", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?group=all&market=overseas`);
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.market, SOURCE_LIST_PREFS_KEY)).toBe("overseas");
+    await visit(page, `${origin}/sources?group=infosec`);
+    assert.equal(new URL(page.url()).searchParams.get("group"), "infosec");
+    assert.equal(new URL(page.url()).searchParams.get("market"), null);
+    await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "中国" })).toBeChecked();
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.group, SOURCE_LIST_PREFS_KEY)).toBe("infosec");
+
+    await page.evaluate((key) => localStorage.setItem(key, "{not-json"), SOURCE_LIST_PREFS_KEY);
+    await visit(page, `${origin}/sources`);
+    assert.equal(new URL(page.url()).search, "");
+    await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "中国" })).toBeChecked();
+  });
 });

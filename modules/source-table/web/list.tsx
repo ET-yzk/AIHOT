@@ -9,14 +9,31 @@ import { EmptyState } from "../../../apps/web/app/components/ui/Page";
 import { PillTabs } from "../../../apps/web/app/components/ui/Tabs";
 import { cachedPage, loadOr404, pageHeaders } from "../../../apps/web/app/lib/api.server";
 import { pageMeta } from "../../../apps/web/app/lib/seo";
-import { GROUP_KEYS, GROUP_LABELS, type SourceGroupKey } from "../groups.ts";
+import { GROUP_KEYS, GROUP_LABELS } from "../groups.ts";
 import type { Facets, ListResult } from "../read.ts";
+import {
+  ADVANCED_FILTER_KEYS,
+  ALL_VALUE,
+  DEFAULT_GROUP,
+  DEFAULT_MARKET,
+  DEFAULT_SIZE,
+  DEFAULT_SORT,
+  DEFAULT_VEHICLE,
+  hasExplicitListParams,
+  isDefaultSourceListState,
+  isKnownListParam,
+  listStateToSearchParams,
+  readSourceListState,
+  stateFromSearchParams,
+  writeSourceListState,
+  type AdvancedFilterKey,
+} from "./list-prefs.ts";
 import { InterpretationStatusIcon, LifecycleBadge, SyncBand, TagList, itemTitleHref } from "./parts.tsx";
 
 export const handle: Screen = { tab: "featured", name: "法规信源" };
 export { pageHeaders as headers };
 
-const ADVANCED_FILTERS: Array<{ key: string; label: string; facet: keyof Facets }> = [
+const ADVANCED_FILTERS: Array<{ key: AdvancedFilterKey; label: string; facet: keyof Facets }> = [
   { key: "lifecycle", label: "生命周期", facet: "lifecycle" },
   { key: "cert", label: "认证类型", facet: "certType" },
   { key: "business", label: "业务分类", facet: "businessCategory" },
@@ -31,12 +48,6 @@ const SORTS: Array<{ key: string; label: string }> = [
 ];
 
 const SIZES = [15, 30, 50];
-// The server's default (read.ts DEFAULT_PAGE_SIZE): leaving it out of the URL keeps links short.
-const DEFAULT_SIZE = 30;
-const DEFAULT_GROUP: SourceGroupKey = "incabin";
-const DEFAULT_VEHICLE = "乘用车";
-const DEFAULT_MARKET = "cn";
-const ALL_VALUE = "all";
 
 const VEHICLE_OPTIONS = [
   { value: "乘用车", label: "乘用车" },
@@ -48,8 +59,6 @@ const MARKET_OPTIONS = [
   { value: "overseas", label: "海外" },
   { value: ALL_VALUE, label: "全部" },
 ];
-const VEHICLE_VALUES = VEHICLE_OPTIONS.map((option) => option.value);
-const MARKET_VALUES = MARKET_OPTIONS.map((option) => option.value);
 const MARKET_LABELS: Record<string, string> = { cn: "中国", overseas: "海外" };
 // 「暂未解读」不再作为页面选项；接口仍接受 interpretation=none，旧地址在页面层归一为「全部」。
 const INTERPRETATION_OPTIONS = [
@@ -69,46 +78,20 @@ const FOCUS_RING = "peer-focus-visible:ring-2 peer-focus-visible:ring-accent pee
 const TD = "border-b border-line-soft bg-surface px-3 py-2 align-middle transition-colors group-hover:bg-bg-sunk";
 const TH = "sticky top-0 z-20 border-b border-line bg-surface px-3 py-2.5 text-left text-ui-caption font-medium text-ink-3";
 
-interface EffectiveFilters {
-  group: SourceGroupKey;
-  vehicle: string;
-  market: string;
-  interpretation: string;
-}
-
-/** 单选筛选：缺省取默认；all 表示全部；无视旧的多值链接取第一个；非法值回退默认。 */
-function parseSingleFilter(searchParams: URLSearchParams, key: string, allowedValues: readonly string[], fallback: string): string {
-  if (!searchParams.has(key)) return fallback;
-  const value = searchParams.get(key) ?? "";
-  return allowedValues.includes(value) ? value : fallback;
-}
-
-function effectiveFilters(searchParams: URLSearchParams): EffectiveFilters {
-  const group = searchParams.get("group");
-  const interpretation = searchParams.get("interpretation");
-  return {
-    group: group && (GROUP_KEYS as string[]).includes(group) ? (group as SourceGroupKey) : DEFAULT_GROUP,
-    vehicle: parseSingleFilter(searchParams, "vehicle", VEHICLE_VALUES, DEFAULT_VEHICLE),
-    market: parseSingleFilter(searchParams, "market", MARKET_VALUES, DEFAULT_MARKET),
-    interpretation: interpretation === "ai" || interpretation === "human" ? interpretation : "",
-  };
-}
-
 /** URL 可省略默认值；发给 API 的查询显式带上默认的 InCabin / 乘用车 / 中国与保留的高级筛选。 */
 function apiQueryString(searchParams: URLSearchParams): string {
-  const filters = effectiveFilters(searchParams);
+  const state = stateFromSearchParams(searchParams);
   const qs = new URLSearchParams();
-  qs.set("group", filters.group);
-  if (filters.vehicle !== ALL_VALUE) qs.set("vehicle", filters.vehicle);
-  if (filters.market !== ALL_VALUE) qs.set("market", filters.market);
-  if (filters.interpretation) qs.set("interpretation", filters.interpretation);
-  const q = searchParams.get("q");
-  if (q) qs.set("q", q);
-  for (const { key } of ADVANCED_FILTERS) for (const value of searchParams.getAll(key)) qs.append(key, value);
-  for (const key of ["sort", "page", "size"]) {
-    const value = searchParams.get(key);
-    if (value) qs.set(key, value);
-  }
+  qs.set("group", state.group);
+  if (state.vehicle !== ALL_VALUE) qs.set("vehicle", state.vehicle);
+  if (state.market !== ALL_VALUE) qs.set("market", state.market);
+  if (state.interpretation) qs.set("interpretation", state.interpretation);
+  if (state.q) qs.set("q", state.q);
+  for (const key of ADVANCED_FILTER_KEYS) for (const value of state[key]) qs.append(key, value);
+  if (state.sort !== DEFAULT_SORT) qs.set("sort", state.sort);
+  const page = searchParams.get("page");
+  if (page) qs.set("page", page);
+  if (state.size !== DEFAULT_SIZE) qs.set("size", String(state.size));
   return "?" + qs.toString();
 }
 
@@ -420,19 +403,22 @@ export default function SourceTablePage() {
   const navigate = useNavigate();
   const navigation = useNavigation();
   const busy = navigation.state === "loading";
-  const filters = effectiveFilters(searchParams);
+  const listState = stateFromSearchParams(searchParams);
+  const filters = listState;
   const advanced = useRef<HTMLDetailsElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const restoredRef = useRef(false);
+  const pendingRestoreRef = useRef(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scrollState, setScrollState] = useState({ bottom: false, track: 0, thumbHeight: 0, thumbTop: 0 });
   useDismiss(advanced, () => {
     if (advanced.current?.open) advanced.current.open = false;
   });
 
-  const q = searchParams.get("q") ?? "";
-  const sort = searchParams.get("sort") ?? "updated";
+  const q = listState.q;
+  const sort = listState.sort;
   const activeAdvanced = ADVANCED_FILTERS.flatMap(({ key, label }) =>
-    searchParams.getAll(key).map((value) => ({ key, label, value })),
+    listState[key].map((value) => ({ key, label, value })),
   );
   const hasAdvanced = activeAdvanced.length > 0;
   const nonDefaultFilterCount =
@@ -480,6 +466,33 @@ export default function SourceTablePage() {
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
   }, [searchParams]);
+  // 浏览器端记住上次列表视图：URL 有显式条件时以 URL 为准并写回；裸 /sources 首次挂载时恢复上次条件。
+  // 重置/清除最后一个条件发生在同路由内，组件不会重新挂载，因此不会把旧偏好重新带回来。
+  useEffect(() => {
+    if (pendingRestoreRef.current) {
+      if (!hasExplicitListParams(searchParams)) return;
+      pendingRestoreRef.current = false;
+      writeSourceListState(stateFromSearchParams(searchParams));
+      return;
+    }
+    if (!restoredRef.current) {
+      restoredRef.current = true;
+      if (!hasExplicitListParams(searchParams)) {
+        const stored = readSourceListState();
+        if (stored && !isDefaultSourceListState(stored)) {
+          pendingRestoreRef.current = true;
+          const next = listStateToSearchParams(stored);
+          for (const [key, value] of searchParams) {
+            if (!isKnownListParam(key)) next.append(key, value);
+          }
+          const query = next.toString();
+          navigate(`/sources${query ? `?${query}` : ""}`, { replace: true });
+          return;
+        }
+      }
+    }
+    writeSourceListState(stateFromSearchParams(searchParams));
+  }, [searchParams, navigate]);
   // Track the overlay scrollbar thumb and the bottom fade without reserving a native gutter,
   // so row hairlines and the sticky header reach the card's right border with no gap.
   useEffect(() => {
@@ -646,7 +659,7 @@ export default function SourceTablePage() {
                       <legend className="mb-1.5 text-ui-caption text-ink-4">{label}</legend>
                       <div className="flex flex-wrap gap-1.5">
                         {options.map((option) => (
-                          <CheckChip key={option.value} name={key} value={option.value} defaultChecked={searchParams.getAll(key).includes(option.value)}>
+                          <CheckChip key={option.value} name={key} value={option.value} defaultChecked={listState[key].includes(option.value)}>
                             {option.value}
                           </CheckChip>
                         ))}
