@@ -1,10 +1,11 @@
 // 法规详情页三个标签共用的滚动收缩头部：滚动超过阈值后大标题与徽章行平滑收进编号行，
 // 标签随之上移；滚动时底部渐隐过渡避免内容被生硬裁切。
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { IconExternal } from "../../../apps/web/app/components/icons";
 import { PillTabs, type TabItem } from "../../../apps/web/app/components/ui/Tabs";
 import { LifecycleBadge, NeutralBadge } from "./parts.tsx";
+import { nextCollapsedState } from "./header-state.ts";
 
 export interface DetailHeaderProps {
   code: string | null;
@@ -35,29 +36,57 @@ export function DetailHeader({
 }: DetailHeaderProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const collapsedRef = useRef(false);
+  const expandedBoxRef = useRef<HTMLDivElement>(null);
+  const expandedHeightRef = useRef(0);
 
   useEffect(() => {
+    collapsedRef.current = false;
     setCollapsed(false);
     setScrolled(false);
     const scroller = scrollRef.current;
     if (!scroller) return;
     let raf = 0;
+    const measure = () => {
+      const height = expandedBoxRef.current?.getBoundingClientRect().height ?? 0;
+      if (!collapsedRef.current && height > 0) expandedHeightRef.current = height;
+    };
     const update = () => {
       raf = 0;
       const top = scroller.scrollTop;
       setScrolled(top > 2);
-      setCollapsed(top > 56);
+      const next = nextCollapsedState({ collapsed: collapsedRef.current, top, expandedHeight: expandedHeightRef.current });
+      if (next !== collapsedRef.current) {
+        collapsedRef.current = next;
+        setCollapsed(next);
+      }
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update);
     };
+    const onResize = () => {
+      measure();
+      update();
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
+    if (observer && expandedBoxRef.current) observer.observe(expandedBoxRef.current);
+    measure();
     update();
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
     return () => {
       scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
   }, [scrollRef, resetKey]);
+
+  useEffect(() => {
+    if (collapsed) return;
+    const height = expandedBoxRef.current?.getBoundingClientRect().height ?? 0;
+    if (height > 0) expandedHeightRef.current = height;
+  }, [collapsed, resetKey, title]);
 
   return (
     <div className="relative z-20 shrink-0 bg-bg">
@@ -68,7 +97,7 @@ export function DetailHeader({
           aria-hidden={collapsed}
           className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
         >
-          <div className="min-h-0 overflow-hidden">
+          <div ref={expandedBoxRef} className="min-h-0 overflow-hidden">
             <p className="num text-ui-caption-lg text-ink-3">{code ?? "—"}</p>
             <h1 className="mt-1 text-ui-title-2 font-semibold leading-[1.3] text-ink">{title}</h1>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-ui-label text-ink-3">

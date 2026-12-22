@@ -79,8 +79,8 @@ export interface ListQuery {
   subscription?: string[];
   /** 业务分组：incabin|exterior|infosec|functional|all；不传或 all 不过滤业务分类。 */
   group?: string;
-  /** 地区分组：cn 仅中国，overseas 除中国外的非空地区。 */
-  market?: string;
+  /** 地区分组（可多选）：仅 cn 为中国，仅 overseas 为除中国外的非空地区；同时包含或为空时不限制。 */
+  market?: string[];
   /** 解读状态（按法规/业务任一侧命中）：none（两侧都未解读或空）、ai（AI解读 + 人工审核）、human（人工解读）。 */
   interpretation?: string;
   sort?: string;
@@ -222,8 +222,11 @@ export async function listRows(query: ListQuery): Promise<ListResult> {
   if (query.subscription?.length) parts.push(sql`subscription_state = ANY(${query.subscription})`);
   const group = normaliseGroup(query.group);
   if (group !== "all") parts.push(sql`business_categories && ${GROUP_CATEGORIES[group]}`);
-  if (query.market === "cn") parts.push(sql`region = ${CN}`);
-  else if (query.market === "overseas") parts.push(sql`(region IS NOT NULL AND region <> ${CN})`);
+  const markets = [...new Set((query.market ?? []).filter((value) => value === "cn" || value === "overseas"))];
+  if (markets.length === 1) {
+    if (markets[0] === "cn") parts.push(sql`region = ${CN}`);
+    else parts.push(sql`(region IS NOT NULL AND region <> ${CN})`);
+  }
   if (query.interpretation && (INTERPRETATION_TONES as readonly string[]).includes(query.interpretation)) {
     if (query.interpretation === "none") {
       parts.push(sql`(regulation_interpretation_state IS NULL OR regulation_interpretation_state IN ('', '未解读')) AND (business_interpretation_state IS NULL OR business_interpretation_state IN ('', '未解读'))`);

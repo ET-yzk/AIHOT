@@ -19,8 +19,8 @@ export { pageHeaders as headers };
 const ADVANCED_FILTERS: Array<{ key: string; label: string; facet: keyof Facets }> = [
   { key: "lifecycle", label: "生命周期", facet: "lifecycle" },
   { key: "cert", label: "认证类型", facet: "certType" },
+  { key: "business", label: "业务分类", facet: "businessCategory" },
   { key: "archived", label: "原文入库", facet: "archived" },
-  { key: "subscription", label: "订阅状态", facet: "subscription" },
 ];
 
 const SORTS: Array<{ key: string; label: string }> = [
@@ -36,6 +36,9 @@ const DEFAULT_SIZE = 30;
 const DEFAULT_GROUP: SourceGroupKey = "incabin";
 const DEFAULT_VEHICLE = "乘用车";
 const DEFAULT_MARKET = "cn";
+const DEFAULT_VEHICLES = [DEFAULT_VEHICLE];
+const DEFAULT_MARKETS = [DEFAULT_MARKET];
+const ALL_VALUE = "all";
 
 const VEHICLE_OPTIONS = [
   { value: "乘用车", label: "乘用车" },
@@ -45,6 +48,9 @@ const MARKET_OPTIONS = [
   { value: "cn", label: "中国" },
   { value: "overseas", label: "海外" },
 ];
+const VEHICLE_VALUES = VEHICLE_OPTIONS.map((option) => option.value);
+const MARKET_VALUES = MARKET_OPTIONS.map((option) => option.value);
+const MARKET_LABELS: Record<string, string> = { cn: "中国", overseas: "海外" };
 // 「暂未解读」不再作为页面选项；接口仍接受 interpretation=none，旧地址在页面层归一为「全部」。
 const INTERPRETATION_OPTIONS = [
   { value: "", label: "全部" },
@@ -65,20 +71,36 @@ const TH = "sticky top-0 z-20 border-b border-line bg-surface px-3 py-2.5 text-l
 
 interface EffectiveFilters {
   group: SourceGroupKey;
-  vehicle: string;
-  market: string;
+  vehicle: string[];
+  market: string[];
   interpretation: string;
+}
+
+/** 多选筛选：缺省取默认；all 或空值表示不限；其余按选项顺序过滤非法值，全非法回退默认。 */
+function parseMultiFilter(
+  searchParams: URLSearchParams,
+  key: string,
+  allowedValues: readonly string[],
+  fallback: readonly string[],
+): string[] {
+  if (!searchParams.has(key)) return [...fallback];
+  const raw = searchParams.getAll(key);
+  if (raw.some((value) => value === ALL_VALUE || value === "")) return [];
+  const selected = allowedValues.filter((value) => raw.includes(value));
+  return selected.length > 0 ? selected : [...fallback];
+}
+
+function sameValues(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value) => b.includes(value));
 }
 
 function effectiveFilters(searchParams: URLSearchParams): EffectiveFilters {
   const group = searchParams.get("group");
-  const vehicle = searchParams.get("vehicle");
-  const market = searchParams.get("market");
   const interpretation = searchParams.get("interpretation");
   return {
     group: group && (GROUP_KEYS as string[]).includes(group) ? (group as SourceGroupKey) : DEFAULT_GROUP,
-    vehicle: vehicle === "商用车" ? "商用车" : DEFAULT_VEHICLE,
-    market: market === "overseas" ? "overseas" : DEFAULT_MARKET,
+    vehicle: parseMultiFilter(searchParams, "vehicle", VEHICLE_VALUES, DEFAULT_VEHICLES),
+    market: parseMultiFilter(searchParams, "market", MARKET_VALUES, DEFAULT_MARKETS),
     interpretation: interpretation === "ai" || interpretation === "human" ? interpretation : "",
   };
 }
@@ -88,8 +110,8 @@ function apiQueryString(searchParams: URLSearchParams): string {
   const filters = effectiveFilters(searchParams);
   const qs = new URLSearchParams();
   qs.set("group", filters.group);
-  qs.set("vehicle", filters.vehicle);
-  qs.set("market", filters.market);
+  for (const value of filters.vehicle) qs.append("vehicle", value);
+  for (const value of filters.market) qs.append("market", value);
   if (filters.interpretation) qs.set("interpretation", filters.interpretation);
   const q = searchParams.get("q");
   if (q) qs.set("q", q);
@@ -316,6 +338,46 @@ function RadioChipRow({
   );
 }
 
+/** 组内多选：原生 checkbox 承载语义，标签点击切换后立即导航。 */
+function CheckChipRow({
+  label,
+  name,
+  checkedValues,
+  options,
+  onToggle,
+}: {
+  label: string;
+  name: string;
+  checkedValues: string[];
+  options: Array<{ value: string; label: string }>;
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+      <span className="shrink-0 whitespace-nowrap text-ui-caption text-ink-4">{label}</span>
+      {options.map((option) => {
+        const on = checkedValues.includes(option.value);
+        return (
+          <label key={option.value} className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              name={name}
+              value={option.value}
+              checked={on}
+              onChange={() => onToggle(option.value)}
+              className="peer sr-only"
+            />
+            <span className={`${CHIP} ${FOCUS_RING} peer-focus-visible:ring-offset-bg ${on ? CHIP_ON : CHIP_OFF}`}>
+              <ChipMark on={on} />
+              {option.label}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 高级筛选里可多选的胶囊；面板关闭再打开时由外层的 key 重置为 URL 当前值。 */
 function CheckChip({ name, value, defaultChecked, children }: { name: string; value: string; defaultChecked: boolean; children: React.ReactNode }) {
   const [on, setOn] = useState(defaultChecked);
@@ -425,8 +487,8 @@ export default function SourceTablePage() {
   );
   const hasAdvanced = activeAdvanced.length > 0;
   const nonDefaultFilterCount =
-    (filters.vehicle !== DEFAULT_VEHICLE ? 1 : 0) +
-    (filters.market !== DEFAULT_MARKET ? 1 : 0) +
+    (!sameValues(filters.vehicle, DEFAULT_VEHICLES) ? 1 : 0) +
+    (!sameValues(filters.market, DEFAULT_MARKETS) ? 1 : 0) +
     (filters.interpretation !== "" ? 1 : 0);
   const nonDefault =
     filters.group !== DEFAULT_GROUP ||
@@ -444,6 +506,17 @@ export default function SourceTablePage() {
     return s ? `/sources?${s}` : "/sources";
   };
   const navigateWith = (mutate: (sp: URLSearchParams) => void) => navigate(hrefWith(mutate));
+  const toggleMulti = (key: "vehicle" | "market", current: string[], value: string, options: readonly string[], fallback: readonly string[]) => {
+    const selected = new Set(current);
+    if (selected.has(value)) selected.delete(value);
+    else selected.add(value);
+    const next = options.filter((option) => selected.has(option));
+    navigateWith((sp) => {
+      sp.delete(key);
+      if (next.length === 0) sp.set(key, ALL_VALUE);
+      else if (!sameValues(next, fallback)) for (const item of next) sp.append(key, item);
+    });
+  };
   const resetHref = (() => {
     const sp = new URLSearchParams();
     if (searchParams.get("sort")) sp.set("sort", searchParams.get("sort")!);
@@ -499,8 +572,8 @@ export default function SourceTablePage() {
 
   const scopeText = [
     filters.group === "all" ? "ALL" : GROUP_LABELS[filters.group],
-    filters.vehicle,
-    filters.market === "cn" ? "中国" : "海外",
+    filters.vehicle.length > 0 ? filters.vehicle.join("、") : "车型：不限",
+    filters.market.length > 0 ? filters.market.map((value) => MARKET_LABELS[value] ?? value).join("、") : "地区：不限",
     ...(filters.interpretation ? [INTERPRETATION_LABELS[filters.interpretation] ?? filters.interpretation] : []),
     ...(q ? [`搜索「${q}」`] : []),
     ...activeAdvanced.map((item) => `${item.label}：${item.value}`),
@@ -526,6 +599,8 @@ export default function SourceTablePage() {
 
         <form method="get" action="/sources" className="mt-3">
           {filters.group !== DEFAULT_GROUP && <input type="hidden" name="group" value={filters.group} />}
+          {filters.vehicle.length === 0 && <input type="hidden" name="vehicle" value={ALL_VALUE} />}
+          {filters.market.length === 0 && <input type="hidden" name="market" value={ALL_VALUE} />}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex min-w-0 flex-1 basis-56 items-center gap-2">
               <div className="relative min-w-0 flex-1">
@@ -589,25 +664,19 @@ export default function SourceTablePage() {
             id="source-filters"
             className={`${filtersOpen ? "mt-3 flex" : "hidden"} flex-wrap items-center gap-x-5 gap-y-2 xl:mt-3 xl:flex`}
           >
-            <RadioChipRow
+            <CheckChipRow
               label="车型分类"
               name="vehicle"
-              checkedValue={filters.vehicle}
+              checkedValues={filters.vehicle}
               options={VEHICLE_OPTIONS}
-              onChange={(value) => navigateWith((sp) => {
-                sp.delete("vehicle");
-                if (value !== DEFAULT_VEHICLE) sp.set("vehicle", value);
-              })}
+              onToggle={(value) => toggleMulti("vehicle", filters.vehicle, value, VEHICLE_VALUES, DEFAULT_VEHICLES)}
             />
-            <RadioChipRow
+            <CheckChipRow
               label="地区"
               name="market"
-              checkedValue={filters.market}
+              checkedValues={filters.market}
               options={MARKET_OPTIONS}
-              onChange={(value) => navigateWith((sp) => {
-                sp.delete("market");
-                if (value !== DEFAULT_MARKET) sp.set("market", value);
-              })}
+              onToggle={(value) => toggleMulti("market", filters.market, value, MARKET_VALUES, DEFAULT_MARKETS)}
             />
             <RadioChipRow
               label="解读状态"

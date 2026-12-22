@@ -277,12 +277,15 @@ test("分组、地区、车型与解读状态筛选按 AND 组合，原有筛选
   assert.equal((await listRows({ group: "all" })).total, 6);
   assert.equal((await listRows({})).total, 6);
 
-  assert.equal((await listRows({ market: "cn" })).total, 3);
-  assert.deepEqual(codes(await listRows({ market: "overseas" })), ["F-FUNCTIONAL-OVERSEAS-EMPTY", "F-INCABIN-OVERSEAS-REVIEWED", "F-INFOSEC-UN-NONE"]);
+  assert.equal((await listRows({ market: ["cn"] })).total, 3);
+  assert.deepEqual(codes(await listRows({ market: ["overseas"] })), ["F-FUNCTIONAL-OVERSEAS-EMPTY", "F-INCABIN-OVERSEAS-REVIEWED", "F-INFOSEC-UN-NONE"]);
+  assert.equal((await listRows({ market: ["cn", "overseas"] })).total, 6);
+  assert.equal((await listRows({ market: [] })).total, 6);
   assert.equal((await listRows({ region: ["中国"] })).total, 3);
   assert.equal((await listRows({ vehicleClass: ["乘用车"] })).total, 3);
   assert.equal((await listRows({ vehicleClass: ["商用车"] })).total, 3);
   assert.equal((await listRows({ businessCategory: ["DMS"] })).total, 2);
+  assert.equal((await listRows({ businessCategory: ["DMS", "AVM"] })).total, 3);
   assert.equal((await listRows({ lifecycle: ["正式发布"] })).total, 4);
   assert.equal((await listRows({ certType: ["强制"] })).total, 4);
   assert.equal((await listRows({ archived: ["已入库"] })).total, 4);
@@ -292,7 +295,7 @@ test("分组、地区、车型与解读状态筛选按 AND 组合，原有筛选
   assert.deepEqual(codes(await listRows({ interpretation: "ai" })), ["F-ADAS-ONLY", "F-INCABIN-CN-AI", "F-INCABIN-OVERSEAS-REVIEWED"]);
   assert.deepEqual(codes(await listRows({ interpretation: "human" })), ["F-ADAS-ONLY", "F-EXTERIOR-CN-HUMAN"]);
 
-  const combined = await listRows({ group: "incabin", market: "cn", vehicleClass: ["乘用车"], interpretation: "ai" });
+  const combined = await listRows({ group: "incabin", market: ["cn"], vehicleClass: ["乘用车"], interpretation: "ai" });
   assert.deepEqual(codes(combined), ["F-INCABIN-CN-AI"]);
   assert.equal(combined.total, 1);
   assert.equal(combined.updatedOn, "2025-11-18");
@@ -301,7 +304,7 @@ test("分组、地区、车型与解读状态筛选按 AND 组合，原有筛选
   assert.deepEqual(Object.keys(all.facets).sort(), ["archived", "businessCategory", "certType", "lifecycle", "region", "subscription", "vehicleClass"]);
 
   // 无效的枚举值按不过滤处理，不让接口报错。
-  assert.equal((await listRows({ group: "bogus", market: "bogus", interpretation: "bogus" })).total, 6);
+  assert.equal((await listRows({ group: "bogus", market: ["bogus"], interpretation: "bogus" })).total, 6);
 });
 
 test("详情带出四个解读字段，元数据不再出现解读状态与认领人", async () => {

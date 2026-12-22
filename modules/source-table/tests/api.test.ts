@@ -101,6 +101,30 @@ test("列表接口支持新筛选参数与旧参数，条目带四个解读字�
   assert.equal(legacyBody.items[0].code, "API-NEW-2021");
 });
 
+test("列表接口支持地区、车型与业务分类多选重复参数", async () => {
+  const get = async (query: string) => {
+    const res = await app.inject({ method: "GET", url: `/api/site/source-table?${query}` });
+    assert.equal(res.statusCode, 200);
+    return JSON.parse(res.body);
+  };
+  const bothMarkets = await get("market=cn&market=overseas");
+  assert.equal(bothMarkets.total, 2);
+  const cn = await get("market=cn");
+  assert.deepEqual(cn.items.map((item: { code: string }) => item.code), ["API-NEW-2021"]);
+  const overseas = await get("market=overseas");
+  assert.deepEqual(overseas.items.map((item: { code: string }) => item.code), ["API-OVERSEAS"]);
+  const allMarket = await get("market=all");
+  assert.equal(allMarket.total, 2);
+  const vehicles = await get(`vehicle=${encodeURIComponent("乘用车")}&vehicle=${encodeURIComponent("商用车")}`);
+  assert.equal(vehicles.total, 2);
+  const commercial = await get(`vehicle=${encodeURIComponent("商用车")}`);
+  assert.deepEqual(commercial.items.map((item: { code: string }) => item.code), ["API-OVERSEAS"]);
+  const businesses = await get("business=DMS&business=AVS");
+  assert.equal(businesses.total, 2);
+  const dms = await get("business=DMS");
+  assert.deepEqual(dms.items.map((item: { code: string }) => item.code), ["API-NEW-2021"]);
+});
+
 test("详情接口：旧 slug 返回规范 slug 与两份解读摘要", async () => {
   const old = await app.inject({ method: "GET", url: "/api/site/source-table/api-old-2020" });
   assert.equal(old.statusCode, 200);

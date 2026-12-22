@@ -9,6 +9,7 @@ import type {
   Facets, InterpretationContent, InterpretationKind, InterpretationSummary,
   ListResult, SourceTableDetail, SourceTableItem, SourceTableSync,
 } from "../../../modules/source-table/read.ts";
+import { nextCollapsedState } from "../../../modules/source-table/web/header-state.ts";
 import { fakeApi, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const SYNCED_AT = "2026-12-17T02:23:00.000Z";
@@ -217,23 +218,30 @@ function listFor(url: URL): ListResult {
   const p = url.searchParams;
   const q = (p.get("q") ?? "").trim().toLowerCase();
   const group = p.get("group") ?? "all";
-  const vehicle = p.get("vehicle");
-  const market = p.get("market");
+  const rawVehicles = p.getAll("vehicle").filter(Boolean);
+  const rawMarkets = p.getAll("market").filter(Boolean);
+  const vehicles = rawVehicles.length === 0 || rawVehicles.includes("all") ? [] : rawVehicles;
+  const markets = rawMarkets.length === 0 || rawMarkets.includes("all") ? [] : rawMarkets;
   const interpretation = p.get("interpretation");
   const lifecycle = p.getAll("lifecycle");
+  const businesses = p.getAll("business");
+  const certs = p.getAll("cert");
   const rows = tableRows === 0 ? [] : FIXTURES.filter((f) => {
     if (q && !`${f.item.code ?? ""} ${f.item.title} ${f.summary}`.toLowerCase().includes(q)) return false;
     if (group !== "all" && !f.item.businessCategories.some((c) => (GROUP_CATEGORIES[group] ?? []).includes(c))) return false;
-    if (vehicle === "乘用车" && f.vehicle !== "乘用车" && f.vehicle !== "两者兼有") return false;
-    if (vehicle === "商用车" && f.vehicle !== "商用车" && f.vehicle !== "两者兼有") return false;
-    if (market === "cn" && f.item.region !== "中国") return false;
-    if (market === "overseas" && (!f.item.region || f.item.region === "中国")) return false;
+    if (vehicles.length && !vehicles.some((vehicle) => f.vehicle === vehicle || f.vehicle === "两者兼有")) return false;
+    if (markets.length === 1) {
+      if (markets[0] === "cn" && f.item.region !== "中国") return false;
+      if (markets[0] === "overseas" && (!f.item.region || f.item.region === "中国")) return false;
+    }
     const states = [f.item.regulationInterpretationState, f.item.businessInterpretationState];
     const blank = (state: string | null) => state === null || state === "" || state === "未解读";
     if (interpretation === "none" && !states.every(blank)) return false;
     if (interpretation === "ai" && !states.some((state) => state === "AI解读" || state === "人工审核")) return false;
     if (interpretation === "human" && !states.some((state) => state === "人工解读")) return false;
     if (lifecycle.length && !lifecycle.includes(f.item.lifecycle ?? "")) return false;
+    if (businesses.length && !businesses.some((business) => f.item.businessCategories.includes(business))) return false;
+    if (certs.length && !certs.includes(f.item.certType ?? "")) return false;
     return true;
   });
   const sizeValue = Number(p.get("size"));
@@ -252,7 +260,7 @@ function listFor(url: URL): ListResult {
   };
 }
 
-interface ListCall { params: Record<string, string>; }
+interface ListCall { params: Record<string, string>; raw: URLSearchParams; }
 const listCalls: ListCall[] = [];
 const detailCalls: string[] = [];
 const interpCalls: string[] = [];
@@ -260,7 +268,7 @@ const interpCalls: string[] = [];
 const api = fakeApi((url, res) => {
   const p = url.pathname;
   if (p === "/api/site/source-table") {
-    listCalls.push({ params: Object.fromEntries(url.searchParams) });
+    listCalls.push({ params: Object.fromEntries(url.searchParams), raw: new URLSearchParams(url.searchParams) });
     return listFor(url);
   }
   if (p.startsWith("/api/site/source-table/")) {
@@ -311,6 +319,10 @@ function radioChecked($: cheerio.CheerioAPI, name: string, value: string): boole
   return $(`input[type="radio"][name="${name}"][value="${value}"]`).attr("checked") !== undefined;
 }
 
+function checkboxChecked($: cheerio.CheerioAPI, name: string, value: string): boolean {
+  return $(`input[type="checkbox"][name="${name}"][value="${value}"]`).attr("checked") !== undefined;
+}
+
 async function withPage(run: (page: Page) => Promise<void>) {
   const context = await chrome.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -321,7 +333,7 @@ async function withPage(run: (page: Page) => Promise<void>) {
   }
 }
 
-test("the list page sends the defaults to the API and renders the five groups, three radios and interpretation columns", async () => {
+test("the list page sends the defaults to the API and renders the five groups, two checkbox groups, one radio group and interpretation columns", async () => {
   const before = listCalls.length;
   const res = await fetch(`${origin}/sources`);
   assert.equal(res.status, 200, web.logs());
@@ -337,12 +349,16 @@ test("the list page sends the defaults to the API and renders the five groups, t
   assert.deepEqual(tabs.map((_, el) => $(el).text().trim()).get(), ["InCabin", "舱外影像", "信息安全", "功能安全", "ALL"]);
   assert.equal(tabs.filter((_, el) => $(el).text().trim() === "InCabin").attr("aria-current"), "page");
 
-  for (const group of ["车型分类", "地区", "解读状态"]) {
-    assert.equal($(`[role="radiogroup"][aria-label="${group}"]`).length, 1, `one radiogroup for ${group}`);
+  for (const group of ["车型分类", "地区"]) {
+    assert.equal($(`[role="group"][aria-label="${group}"]`).length, 1, `one checkbox group for ${group}`);
+    assert.equal($(`[role="radiogroup"][aria-label="${group}"]`).length, 0, `${group} is no longer a radio group`);
   }
-  assert.ok(radioChecked($, "vehicle", "乘用车"));
-  assert.equal($(`input[type="radio"][name="vehicle"]:checked`).length, 1);
-  assert.ok(radioChecked($, "market", "cn"));
+  assert.equal($('[role="radiogroup"][aria-label="解读状态"]').length, 1, "interpretation stays a radio group");
+  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
+  assert.equal($('input[type="checkbox"][name="vehicle"]:checked').length, 1);
+  assert.ok(checkboxChecked($, "market", "cn"));
+  assert.equal($('input[type="checkbox"][name="market"]:checked').length, 1);
+  assert.equal($('input[type="hidden"][name="vehicle"]').length, 0, "defaults do not need the all sentinel");
   assert.ok(radioChecked($, "interpretation", ""));
   assert.deepEqual(
     $('input[type="radio"][name="interpretation"]').map((_, el) => $(el).attr("value")).get(),
@@ -436,9 +452,56 @@ test("the list page normalises invalid filter values to the defaults before call
   assert.equal(call.params.market, "cn");
   assert.equal(call.params.interpretation, undefined);
   const $ = cheerio.load(await res.text());
-  assert.ok(radioChecked($, "vehicle", "乘用车"));
-  assert.ok(radioChecked($, "market", "cn"));
+  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
+  assert.ok(checkboxChecked($, "market", "cn"));
   assert.ok(radioChecked($, "interpretation", ""));
+});
+
+test("multi-select vehicle and market filters pass repeated params and all means unlimited", async () => {
+  const before = listCalls.length;
+  const res = await fetch(`${origin}/sources?vehicle=${encodeURIComponent("乘用车")}&vehicle=${encodeURIComponent("商用车")}&market=cn&market=overseas`);
+  assert.equal(res.status, 200, web.logs());
+  const call = listCalls[before]!;
+  assert.deepEqual(call.raw.getAll("vehicle"), ["乘用车", "商用车"]);
+  assert.deepEqual(call.raw.getAll("market"), ["cn", "overseas"]);
+  const $ = cheerio.load(await res.text());
+  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
+  assert.ok(checkboxChecked($, "vehicle", "商用车"));
+  assert.ok(checkboxChecked($, "market", "cn"));
+  assert.ok(checkboxChecked($, "market", "overseas"));
+
+  const allBefore = listCalls.length;
+  const allRes = await fetch(`${origin}/sources?vehicle=all&market=all`);
+  assert.equal(allRes.status, 200, web.logs());
+  const allCall = listCalls[allBefore]!;
+  assert.equal(allCall.raw.has("vehicle"), false, "the all sentinel is not sent to the API");
+  assert.equal(allCall.raw.has("market"), false, "the all sentinel is not sent to the API");
+  assert.equal(allCall.params.group, "incabin");
+  const $all = cheerio.load(await allRes.text());
+  assert.equal($all('input[type="checkbox"][name="vehicle"]:checked').length, 0);
+  assert.equal($all('input[type="checkbox"][name="market"]:checked').length, 0);
+  assert.equal($all('input[type="hidden"][name="vehicle"]').attr("value"), "all");
+  assert.equal($all('input[type="hidden"][name="market"]').attr("value"), "all");
+});
+
+test("the advanced panel lists business category before archived and drops subscription", async () => {
+  const before = listCalls.length;
+  const res = await fetch(`${origin}/sources?group=all&business=${encodeURIComponent("DMS")}&business=${encodeURIComponent("信息安全")}&subscription=${encodeURIComponent("已订阅")}`);
+  assert.equal(res.status, 200, web.logs());
+  const call = listCalls[before]!;
+  assert.deepEqual(call.raw.getAll("business"), ["DMS", "信息安全"]);
+  assert.equal(call.raw.has("subscription"), false, "subscription is no longer forwarded");
+  const $ = cheerio.load(await res.text());
+  const legends = $("details fieldset legend").map((_, el) => $(el).text().trim()).get();
+  assert.deepEqual(legends, ["生命周期", "认证类型", "业务分类", "原文入库"]);
+  assert.equal($("details fieldset legend").filter((_, el) => $(el).text().includes("订阅状态")).length, 0);
+  assert.ok(checkboxChecked($, "business", "DMS"));
+  assert.ok(checkboxChecked($, "business", "信息安全"));
+  const removable = $("a").filter((_, el) => {
+    const params = paramsOf($(el).attr("href") ?? "");
+    return $(el).text().trim().startsWith("DMS") && params.getAll("business").join(",") === "信息安全";
+  });
+  assert.equal(removable.length, 1, "the DMS active chip removes only itself");
 });
 
 test("the removed 暂未解读 value falls back to 全部, and a linked unread row shows a neutral 未解读 link and a dash", async () => {
@@ -681,28 +744,84 @@ test("a slug without a current row returns 404", async () => {
   assert.equal(res.status, 404);
 });
 
-test("radio changes update the URL at once, drop the page and keep the other conditions, and history restores them", async () => {
+test("checkbox filters update the URL at once, support multiple values and all means unlimited, and history restores them", async () => {
   await withPage(async (page) => {
     await visit(page, `${origin}/sources?q=${encodeURIComponent("系统")}&size=15&page=2`);
-    const market = page.getByRole("radiogroup", { name: "地区" });
-    await expect(market.getByRole("radio", { name: "中国" })).toBeChecked();
+    const market = page.getByRole("group", { name: "地区" });
+    const china = market.getByRole("checkbox", { name: "中国" });
+    const overseas = market.getByRole("checkbox", { name: "海外" });
+    await expect(china).toBeChecked();
+    await expect(overseas).not.toBeChecked();
 
     await market.getByText("海外", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("market") === "overseas");
+    await page.waitForURL((url) => url.searchParams.getAll("market").join(",") === "cn,overseas");
     const changed = new URL(page.url()).searchParams;
     assert.equal(changed.get("q"), "系统");
     assert.equal(changed.get("size"), "15");
     assert.equal(changed.get("page"), null);
-    await expect(market.getByRole("radio", { name: "海外" })).toBeChecked();
+    await expect(china).toBeChecked();
+    await expect(overseas).toBeChecked();
+
+    await market.getByText("中国", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.getAll("market").join(",") === "overseas");
+    await expect(china).not.toBeChecked();
+    await expect(overseas).toBeChecked();
+
+    await market.getByText("海外", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("market") === "all");
+    await expect(china).not.toBeChecked();
+    await expect(overseas).not.toBeChecked();
 
     await page.goBack();
+    await expect.poll(() => new URL(page.url()).searchParams.getAll("market").join(",")).toBe("overseas");
+    await expect(overseas).toBeChecked();
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).searchParams.getAll("market").join(",")).toBe("cn,overseas");
+    await expect(china).toBeChecked();
+    await page.goBack();
     await expect.poll(() => new URL(page.url()).searchParams.get("market")).toBe(null);
-    await expect(market.getByRole("radio", { name: "中国" })).toBeChecked();
+    await expect(china).toBeChecked();
     assert.equal(new URL(page.url()).searchParams.get("q"), "系统");
+  });
+});
 
-    await page.goForward();
-    await expect.poll(() => new URL(page.url()).searchParams.get("market")).toBe("overseas");
-    await expect(market.getByRole("radio", { name: "海外" })).toBeChecked();
+test("vehicle multi-select keeps both checked, narrows to one and clears to all", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?group=all`);
+    const vehicle = page.getByRole("group", { name: "车型分类" });
+    const passenger = vehicle.getByRole("checkbox", { name: "乘用车" });
+    const commercial = vehicle.getByRole("checkbox", { name: "商用车" });
+    await expect(passenger).toBeChecked();
+    await expect(commercial).not.toBeChecked();
+
+    await vehicle.getByText("商用车", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.getAll("vehicle").join(",") === "乘用车,商用车");
+    await expect(passenger).toBeChecked();
+    await expect(commercial).toBeChecked();
+
+    await vehicle.getByText("乘用车", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.getAll("vehicle").join(",") === "商用车");
+    await expect(passenger).not.toBeChecked();
+    await expect(commercial).toBeChecked();
+
+    await vehicle.getByText("商用车", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("vehicle") === "all");
+    await expect(passenger).not.toBeChecked();
+    await expect(commercial).not.toBeChecked();
+  });
+});
+
+test("the search form keeps multi-select filters and the all sentinel", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?group=all&market=all&vehicle=${encodeURIComponent("乘用车")}&vehicle=${encodeURIComponent("商用车")}`);
+    const search = page.getByPlaceholder("搜索法规编号、名称、发布机构…");
+    await search.fill("DMS");
+    await search.press("Enter");
+    await page.waitForURL((url) => url.searchParams.get("q") === "DMS");
+    const params = new URL(page.url()).searchParams;
+    assert.deepEqual(params.getAll("market"), ["all"]);
+    assert.deepEqual(params.getAll("vehicle"), ["乘用车", "商用车"]);
+    assert.equal(params.get("group"), "all");
   });
 });
 
@@ -809,11 +928,11 @@ test("narrow screens fold the three filter groups behind 筛选 and expand them 
     const toggle = page.locator('button[aria-controls="source-filters"]');
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(toggle).toContainText("筛选 · 1");
-    await expect(page.getByRole("radiogroup", { name: "地区" })).toBeHidden();
+    await expect(page.getByRole("group", { name: "地区" })).toBeHidden();
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("radiogroup", { name: "地区" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "海外" })).toBeChecked();
+    await expect(page.getByRole("group", { name: "地区" })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "海外" })).toBeChecked();
     await expect(page.getByRole("radiogroup", { name: "解读状态" })).toBeVisible();
   } finally {
     await context.close();
@@ -837,6 +956,28 @@ test("the sort select and the advanced filter chips rebuild the URL and keep the
     assert.equal(params.get("sort"), "published");
     assert.equal(params.get("group"), "all");
     await expect(page.getByRole("link", { name: "正式发布", exact: true })).toBeVisible();
+  });
+});
+
+test("advanced filters add business category before archived and its removable chips work", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?group=all`);
+    await page.locator("summary").filter({ hasText: "高级筛选" }).click();
+    const panel = page.locator("details").filter({ hasText: "业务分类" });
+    const legends = (await panel.locator("fieldset legend").allTextContents()).map((text) => text.trim());
+    assert.deepEqual(legends, ["生命周期", "认证类型", "业务分类", "原文入库"]);
+    await expect(panel.getByText("订阅状态", { exact: true })).toHaveCount(0);
+
+    await panel.getByText("DMS", { exact: true }).click();
+    await panel.getByText("信息安全", { exact: true }).click();
+    await panel.getByRole("button", { name: "查看结果" }).click();
+    await page.waitForURL((url) => url.searchParams.getAll("business").length === 2);
+    assert.deepEqual(new URL(page.url()).searchParams.getAll("business"), ["DMS", "信息安全"]);
+
+    const chip = page.getByRole("link", { name: /^DMS/ });
+    await expect(chip).toBeVisible();
+    await chip.click();
+    await page.waitForURL((url) => url.searchParams.getAll("business").join(",") === "信息安全");
   });
 });
 
@@ -945,6 +1086,101 @@ test("the shared scroll-collapsing header applies to all three detail tabs", asy
       await scroller.evaluate((el) => { el.scrollTop = 0; });
       await expect(header).toHaveAttribute("data-collapsed", "false");
     }
+  } finally {
+    await context.close();
+  }
+});
+
+test("the header collapse state machine uses a dynamic threshold and hysteresis", () => {
+  assert.equal(nextCollapsedState({ collapsed: false, top: 56, expandedHeight: 80 }), false);
+  assert.equal(nextCollapsedState({ collapsed: false, top: 95, expandedHeight: 80 }), false, "below expandedHeight + buffer");
+  assert.equal(nextCollapsedState({ collapsed: false, top: 97, expandedHeight: 80 }), true);
+  assert.equal(nextCollapsedState({ collapsed: false, top: 70, expandedHeight: 80 }), false, "short content stays expanded");
+  assert.equal(nextCollapsedState({ collapsed: true, top: 9, expandedHeight: 80 }), true, "a clamped scrollTop keeps it collapsed");
+  assert.equal(nextCollapsedState({ collapsed: true, top: 8, expandedHeight: 80 }), false, "scrolling back to the top expands it");
+});
+
+test("a short page at a tall viewport does not flicker when scrolled to the bottom", async () => {
+  const context = await chrome.newContext({ viewport: { width: 2560, height: 1440 } });
+  const page = await context.newPage();
+  const setMaxScroll = async (target: number) => {
+    for (let i = 0; i < 18; i++) {
+      const metrics = await page.evaluate(() => {
+        const scroller = document.querySelector("article div[class*='overflow-y-auto']") as HTMLElement | null;
+        if (!scroller) return null;
+        return { max: scroller.scrollHeight - scroller.clientHeight, inner: window.innerHeight };
+      });
+      if (!metrics) throw new Error("detail scroller not found");
+      if (Math.abs(metrics.max - target) <= 6) return metrics;
+      // 阅读区网格带 min-h-full：未溢出时 scrollHeight 会随视口拉伸，先按固定步长缩小视口直到出现溢出。
+      const next = metrics.max === 0
+        ? metrics.inner - 80
+        : Math.round(metrics.inner + metrics.max - target);
+      await page.setViewportSize({ width: 2560, height: Math.max(240, next) });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    }
+    return null;
+  };
+  const waitFrames = async (count: number) => {
+    await page.evaluate((total) => {
+      document.body.dataset.rafCount = "0";
+      const tick = () => {
+        const seen = Number(document.body.dataset.rafCount ?? "0") + 1;
+        document.body.dataset.rafCount = String(seen);
+        if (seen < total) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, count);
+    await page.waitForFunction((total) => Number(document.body.dataset.rafCount ?? "0") >= total, count, { timeout: 10_000 });
+  };
+  const scrollToBottomAndWatch = async () => {
+    await page.evaluate(() => {
+      const header = document.querySelector("article header");
+      const scroller = document.querySelector("article div[class*='overflow-y-auto']") as HTMLElement | null;
+      if (!header || !scroller) throw new Error("detail layout missing");
+      document.body.dataset.collapsedChanges = "0";
+      const observer = new MutationObserver(() => {
+        const count = Number(document.body.dataset.collapsedChanges ?? "0");
+        document.body.dataset.collapsedChanges = String(count + 1);
+      });
+      observer.observe(header, { attributes: true, attributeFilter: ["data-collapsed"] });
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+  };
+  const readState = () => page.evaluate(() => ({
+    changes: Number(document.body.dataset.collapsedChanges ?? "0"),
+    collapsed: document.querySelector("article header")?.getAttribute("data-collapsed") ?? null,
+  }));
+  try {
+    // 2K 宽屏下的短内容页面：把视口高度调到展开态最大滚动距离落在旧阈值 56 与旧混合区间内，
+    // 旧实现会收起 -> 被夹紧到阈值以下 -> 展开 -> 再收起，反复闪烁。
+    await visit(page, `${origin}/sources/stale-001?tab=regulation`);
+    const expandedHeight = await page.evaluate(() =>
+      document.querySelector("article header > div[aria-hidden='false'] > div")?.getBoundingClientRect().height ?? 0);
+    assert.ok(expandedHeight > 50, "measured the expanded header block");
+    const small = await setMaxScroll(expandedHeight + 4);
+    assert.ok(small, "fitted the small scroll range");
+    await scrollToBottomAndWatch();
+    await waitFrames(45);
+    const smallResult = await readState();
+    assert.equal(smallResult.collapsed, "false", "a short scroll range never collapses");
+    assert.equal(smallResult.changes, 0, "no collapse toggle happens at the bottom");
+
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await visit(page, `${origin}/sources/stale-001?tab=regulation`);
+    const big = await setMaxScroll(expandedHeight + 90);
+    assert.ok(big, "fitted the larger scroll range");
+    await scrollToBottomAndWatch();
+    await expect(page.locator("article header").first()).toHaveAttribute("data-collapsed", "true");
+    await waitFrames(45);
+    const bigResult = await readState();
+    assert.equal(bigResult.collapsed, "true", "once collapsed it stays collapsed after the bottom clamp");
+    assert.ok(bigResult.changes <= 1, `no oscillation after collapsing (saw ${bigResult.changes} changes)`);
+    await page.evaluate(() => {
+      const scroller = document.querySelector("article div[class*='overflow-y-auto']") as HTMLElement | null;
+      if (scroller) scroller.scrollTop = 0;
+    });
+    await expect(page.locator("article header").first()).toHaveAttribute("data-collapsed", "false");
   } finally {
     await context.close();
   }
