@@ -333,7 +333,7 @@ async function withPage(run: (page: Page) => Promise<void>) {
   }
 }
 
-test("the list page sends the defaults to the API and renders the five groups, two checkbox groups, one radio group and interpretation columns", async () => {
+test("the list page sends the defaults to the API and renders the five groups, three radio groups and interpretation columns", async () => {
   const before = listCalls.length;
   const res = await fetch(`${origin}/sources`);
   assert.equal(res.status, 200, web.logs());
@@ -349,16 +349,25 @@ test("the list page sends the defaults to the API and renders the five groups, t
   assert.deepEqual(tabs.map((_, el) => $(el).text().trim()).get(), ["InCabin", "舱外影像", "信息安全", "功能安全", "ALL"]);
   assert.equal(tabs.filter((_, el) => $(el).text().trim() === "InCabin").attr("aria-current"), "page");
 
-  for (const group of ["车型分类", "地区"]) {
-    assert.equal($(`[role="group"][aria-label="${group}"]`).length, 1, `one checkbox group for ${group}`);
-    assert.equal($(`[role="radiogroup"][aria-label="${group}"]`).length, 0, `${group} is no longer a radio group`);
+  for (const group of ["车型分类", "地区", "解读状态"]) {
+    assert.equal($(`[role="radiogroup"][aria-label="${group}"]`).length, 1, `one radiogroup for ${group}`);
   }
-  assert.equal($('[role="radiogroup"][aria-label="解读状态"]').length, 1, "interpretation stays a radio group");
-  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
-  assert.equal($('input[type="checkbox"][name="vehicle"]:checked').length, 1);
-  assert.ok(checkboxChecked($, "market", "cn"));
-  assert.equal($('input[type="checkbox"][name="market"]:checked').length, 1);
-  assert.equal($('input[type="hidden"][name="vehicle"]').length, 0, "defaults do not need the all sentinel");
+  assert.deepEqual(
+    $('input[type="radio"][name="vehicle"]').map((_, el) => $(el).attr("value")).get(),
+    ["乘用车", "商用车", "all"],
+    "全部 sits last in the vehicle group",
+  );
+  assert.deepEqual(
+    $('input[type="radio"][name="market"]').map((_, el) => $(el).attr("value")).get(),
+    ["cn", "overseas", "all"],
+    "全部 sits last in the market group",
+  );
+  assert.equal($('input[name="vehicle"][value="all"]').closest("label").text().trim(), "全部");
+  assert.equal($('input[name="market"][value="all"]').closest("label").text().trim(), "全部");
+  assert.ok(radioChecked($, "vehicle", "乘用车"));
+  assert.equal($('input[type="radio"][name="vehicle"]:checked').length, 1);
+  assert.ok(radioChecked($, "market", "cn"));
+  assert.equal($('input[type="radio"][name="market"]:checked').length, 1);
   assert.ok(radioChecked($, "interpretation", ""));
   assert.deepEqual(
     $('input[type="radio"][name="interpretation"]').map((_, el) => $(el).attr("value")).get(),
@@ -452,36 +461,35 @@ test("the list page normalises invalid filter values to the defaults before call
   assert.equal(call.params.market, "cn");
   assert.equal(call.params.interpretation, undefined);
   const $ = cheerio.load(await res.text());
-  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
-  assert.ok(checkboxChecked($, "market", "cn"));
+  assert.ok(radioChecked($, "vehicle", "乘用车"));
+  assert.ok(radioChecked($, "market", "cn"));
   assert.ok(radioChecked($, "interpretation", ""));
 });
 
-test("multi-select vehicle and market filters pass repeated params and all means unlimited", async () => {
+test("selecting 全部 for vehicle and market omits the filter from the API", async () => {
   const before = listCalls.length;
-  const res = await fetch(`${origin}/sources?vehicle=${encodeURIComponent("乘用车")}&vehicle=${encodeURIComponent("商用车")}&market=cn&market=overseas`);
+  const res = await fetch(`${origin}/sources?vehicle=all&market=all`);
   assert.equal(res.status, 200, web.logs());
   const call = listCalls[before]!;
-  assert.deepEqual(call.raw.getAll("vehicle"), ["乘用车", "商用车"]);
-  assert.deepEqual(call.raw.getAll("market"), ["cn", "overseas"]);
+  assert.equal(call.raw.has("vehicle"), false, "全部 omits the vehicle filter from the API");
+  assert.equal(call.raw.has("market"), false, "全部 omits the market filter from the API");
+  assert.equal(call.params.group, "incabin");
   const $ = cheerio.load(await res.text());
-  assert.ok(checkboxChecked($, "vehicle", "乘用车"));
-  assert.ok(checkboxChecked($, "vehicle", "商用车"));
-  assert.ok(checkboxChecked($, "market", "cn"));
-  assert.ok(checkboxChecked($, "market", "overseas"));
+  assert.ok(radioChecked($, "vehicle", "all"));
+  assert.ok(radioChecked($, "market", "all"));
+  assert.equal($('input[type="radio"][name="vehicle"]:checked').length, 1);
+  assert.equal($('input[type="radio"][name="market"]:checked').length, 1);
+  assert.ok($("body").text().includes("欧盟乘用车驾驶员监测法规"), "全部 market includes overseas rows");
 
-  const allBefore = listCalls.length;
-  const allRes = await fetch(`${origin}/sources?vehicle=all&market=all`);
-  assert.equal(allRes.status, 200, web.logs());
-  const allCall = listCalls[allBefore]!;
-  assert.equal(allCall.raw.has("vehicle"), false, "the all sentinel is not sent to the API");
-  assert.equal(allCall.raw.has("market"), false, "the all sentinel is not sent to the API");
-  assert.equal(allCall.params.group, "incabin");
-  const $all = cheerio.load(await allRes.text());
-  assert.equal($all('input[type="checkbox"][name="vehicle"]:checked').length, 0);
-  assert.equal($all('input[type="checkbox"][name="market"]:checked').length, 0);
-  assert.equal($all('input[type="hidden"][name="vehicle"]').attr("value"), "all");
-  assert.equal($all('input[type="hidden"][name="market"]').attr("value"), "all");
+  const singleBefore = listCalls.length;
+  const singleRes = await fetch(`${origin}/sources?vehicle=${encodeURIComponent("商用车")}&market=overseas`);
+  assert.equal(singleRes.status, 200, web.logs());
+  const singleCall = listCalls[singleBefore]!;
+  assert.equal(singleCall.raw.get("vehicle"), "商用车");
+  assert.equal(singleCall.raw.get("market"), "overseas");
+  const $single = cheerio.load(await singleRes.text());
+  assert.ok(radioChecked($single, "vehicle", "商用车"));
+  assert.ok(radioChecked($single, "market", "overseas"));
 });
 
 test("the advanced panel lists business category before archived and drops subscription", async () => {
@@ -744,83 +752,75 @@ test("a slug without a current row returns 404", async () => {
   assert.equal(res.status, 404);
 });
 
-test("checkbox filters update the URL at once, support multiple values and all means unlimited, and history restores them", async () => {
+test("single-select market and vehicle filters update the URL at once, with 全部 last, and history restores them", async () => {
   await withPage(async (page) => {
     await visit(page, `${origin}/sources?q=${encodeURIComponent("系统")}&size=15&page=2`);
-    const market = page.getByRole("group", { name: "地区" });
-    const china = market.getByRole("checkbox", { name: "中国" });
-    const overseas = market.getByRole("checkbox", { name: "海外" });
+    const market = page.getByRole("radiogroup", { name: "地区" });
+    const china = market.getByRole("radio", { name: "中国" });
+    const overseas = market.getByRole("radio", { name: "海外" });
+    const allMarket = market.getByRole("radio", { name: "全部" });
     await expect(china).toBeChecked();
     await expect(overseas).not.toBeChecked();
+    await expect(allMarket).not.toBeChecked();
 
     await market.getByText("海外", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.getAll("market").join(",") === "cn,overseas");
+    await page.waitForURL((url) => url.searchParams.get("market") === "overseas");
     const changed = new URL(page.url()).searchParams;
     assert.equal(changed.get("q"), "系统");
     assert.equal(changed.get("size"), "15");
     assert.equal(changed.get("page"), null);
-    await expect(china).toBeChecked();
     await expect(overseas).toBeChecked();
-
-    await market.getByText("中国", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.getAll("market").join(",") === "overseas");
     await expect(china).not.toBeChecked();
-    await expect(overseas).toBeChecked();
 
-    await market.getByText("海外", { exact: true }).click();
+    await market.getByText("全部", { exact: true }).click();
     await page.waitForURL((url) => url.searchParams.get("market") === "all");
+    await expect(allMarket).toBeChecked();
     await expect(china).not.toBeChecked();
     await expect(overseas).not.toBeChecked();
 
     await page.goBack();
-    await expect.poll(() => new URL(page.url()).searchParams.getAll("market").join(",")).toBe("overseas");
+    await expect.poll(() => new URL(page.url()).searchParams.get("market")).toBe("overseas");
     await expect(overseas).toBeChecked();
-    await page.goBack();
-    await expect.poll(() => new URL(page.url()).searchParams.getAll("market").join(",")).toBe("cn,overseas");
-    await expect(china).toBeChecked();
     await page.goBack();
     await expect.poll(() => new URL(page.url()).searchParams.get("market")).toBe(null);
     await expect(china).toBeChecked();
     assert.equal(new URL(page.url()).searchParams.get("q"), "系统");
-  });
-});
 
-test("vehicle multi-select keeps both checked, narrows to one and clears to all", async () => {
-  await withPage(async (page) => {
-    await visit(page, `${origin}/sources?group=all`);
-    const vehicle = page.getByRole("group", { name: "车型分类" });
-    const passenger = vehicle.getByRole("checkbox", { name: "乘用车" });
-    const commercial = vehicle.getByRole("checkbox", { name: "商用车" });
+    const vehicle = page.getByRole("radiogroup", { name: "车型分类" });
+    const passenger = vehicle.getByRole("radio", { name: "乘用车" });
+    const commercial = vehicle.getByRole("radio", { name: "商用车" });
+    const allVehicle = vehicle.getByRole("radio", { name: "全部" });
     await expect(passenger).toBeChecked();
     await expect(commercial).not.toBeChecked();
+    await expect(allVehicle).not.toBeChecked();
 
     await vehicle.getByText("商用车", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.getAll("vehicle").join(",") === "乘用车,商用车");
-    await expect(passenger).toBeChecked();
+    await page.waitForURL((url) => url.searchParams.get("vehicle") === "商用车");
     await expect(commercial).toBeChecked();
+    await expect(passenger).not.toBeChecked();
+
+    await vehicle.getByText("全部", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("vehicle") === "all");
+    await expect(allVehicle).toBeChecked();
+    await expect(passenger).not.toBeChecked();
+    await expect(commercial).not.toBeChecked();
 
     await vehicle.getByText("乘用车", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.getAll("vehicle").join(",") === "商用车");
-    await expect(passenger).not.toBeChecked();
-    await expect(commercial).toBeChecked();
-
-    await vehicle.getByText("商用车", { exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("vehicle") === "all");
-    await expect(passenger).not.toBeChecked();
-    await expect(commercial).not.toBeChecked();
+    await page.waitForURL((url) => url.searchParams.get("vehicle") === null);
+    await expect(passenger).toBeChecked();
   });
 });
 
-test("the search form keeps multi-select filters and the all sentinel", async () => {
+test("the search form keeps single-select filters including 全部", async () => {
   await withPage(async (page) => {
-    await visit(page, `${origin}/sources?group=all&market=all&vehicle=${encodeURIComponent("乘用车")}&vehicle=${encodeURIComponent("商用车")}`);
+    await visit(page, `${origin}/sources?group=all&market=all&vehicle=${encodeURIComponent("商用车")}`);
     const search = page.getByPlaceholder("搜索法规编号、名称、发布机构…");
     await search.fill("DMS");
     await search.press("Enter");
     await page.waitForURL((url) => url.searchParams.get("q") === "DMS");
     const params = new URL(page.url()).searchParams;
-    assert.deepEqual(params.getAll("market"), ["all"]);
-    assert.deepEqual(params.getAll("vehicle"), ["乘用车", "商用车"]);
+    assert.equal(params.get("market"), "all");
+    assert.equal(params.get("vehicle"), "商用车");
     assert.equal(params.get("group"), "all");
   });
 });
@@ -928,11 +928,11 @@ test("narrow screens fold the three filter groups behind 筛选 and expand them 
     const toggle = page.locator('button[aria-controls="source-filters"]');
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(toggle).toContainText("筛选 · 1");
-    await expect(page.getByRole("group", { name: "地区" })).toBeHidden();
+    await expect(page.getByRole("radiogroup", { name: "地区" })).toBeHidden();
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("group", { name: "地区" })).toBeVisible();
-    await expect(page.getByRole("checkbox", { name: "海外" })).toBeChecked();
+    await expect(page.getByRole("radiogroup", { name: "地区" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "海外" })).toBeChecked();
     await expect(page.getByRole("radiogroup", { name: "解读状态" })).toBeVisible();
   } finally {
     await context.close();
