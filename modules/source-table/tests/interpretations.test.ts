@@ -13,6 +13,11 @@ import {
   type FeishuBlock,
 } from "../interpretations.ts";
 
+function assertCounts(result: { processed: number; failed: number }, processed: number, failed: number) {
+  assert.equal(result.processed, processed);
+  assert.equal(result.failed, failed);
+}
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
@@ -237,7 +242,8 @@ test("同步文档快照：清洗危险 HTML、缓存白名单图片、跳过相
   );
   const url = "https://demo.feishu.cn/docx/D1";
   const first = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(first, { processed: 1, failed: 0 });
+  assertCounts(first, 1, 0);
+  assert.deepEqual(first.results, [{ url, ok: true }]);
   const [row] = await sql<{ title: string | null; revision_id: string; content_html: string; synced_at: Date | string; error: string | null }[]>`
     SELECT title, revision_id, content_html, synced_at, error FROM source_table_docs WHERE url = ${url}`;
   assert.ok(row);
@@ -266,13 +272,16 @@ test("同步文档快照：清洗危险 HTML、缓存白名单图片、跳过相
   const before = blockRequests();
   assert.ok(before >= 2, "分页读取了全部块");
   const again = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(again, { processed: 1, failed: 0 });
+  assertCounts(again, 1, 0);
+  assert.deepEqual(again.results, [{ url, ok: true, skippedBody: true }]);
   assert.equal(blockRequests(), before, "revision 未变不再抓块");
 
   revision = "2";
   doc.metaError = { code: 99991663, msg: "permission denied" };
   const failed = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(failed, { processed: 0, failed: 1 });
+  assertCounts(failed, 0, 1);
+  assert.equal(failed.results[0]!.ok, false);
+  assert.match(failed.results[0]!.error ?? "", /permission denied/);
   const [kept] = await sql<{ title: string | null; revision_id: string; content_html: string; synced_at: Date | string; error: string | null }[]>`
     SELECT title, revision_id, content_html, synced_at, error FROM source_table_docs WHERE url = ${url}`;
   assert.equal(kept!.title, "DMS 法规解读文档");
@@ -306,7 +315,7 @@ test("同步文档评论：局部与全文评论合并、重复同步整体替�
   );
   const url = "https://demo.feishu.cn/docx/DC";
   const first = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(first, { processed: 1, failed: 0 });
+  assertCounts(first, 1, 0);
   const rows = await sql<{ comment_id: string; quote: string | null; content: string; is_solved: boolean; created_at: Date | string | null }[]>`
     SELECT comment_id, quote, content, is_solved, created_at FROM source_table_doc_comments WHERE url = ${url} ORDER BY comment_id`;
   assert.equal(rows.length, 2);
@@ -318,12 +327,13 @@ test("同步文档评论：局部与全文评论合并、重复同步整体替�
 
   docComments.DC = [];
   const again = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(again, { processed: 1, failed: 0 });
+  assertCounts(again, 1, 0);
   assert.equal((await sql`SELECT 1 FROM source_table_doc_comments WHERE url = ${url}`).length, 0, "再次同步会整体替换评论");
 
   const failUrl = "https://demo.feishu.cn/docx/COMMENTS_FAIL";
   const failedComments = await syncInterpretationDocs([failUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(failedComments, { processed: 1, failed: 0 }, "评论失败不把文档记为失败");
+  assertCounts(failedComments, 1, 0);
+  assert.equal(failedComments.results[0]?.ok, true, "评论失败不把文档记为失败");
   const [docRow] = await sql<{ title: string | null; content_html: string | null; error: string | null }[]>`
     SELECT title, content_html, error FROM source_table_docs WHERE url = ${failUrl}`;
   assert.equal(docRow!.title, "评论失败文档");
@@ -342,7 +352,8 @@ test("不支持链接不发请求；wiki 解析 docx；空文档记为不可用"
   );
   const unsupportedUrls = ["https://demo.feishu.cn/sheets/S1", "https://example.com/docx/x"];
   const unsupported = await syncInterpretationDocs(unsupportedUrls, { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(unsupported, { processed: 0, failed: 2 });
+  assertCounts(unsupported, 0, 2);
+  assert.equal(unsupported.results.every((item) => !item.ok && /不支持/.test(item.error ?? "")), true);
   assert.equal(calls.length, 0);
   for (const url of unsupportedUrls) {
     const [row] = await sql<{ content_html: string | null; error: string | null }[]>`
@@ -353,20 +364,20 @@ test("不支持链接不发请求；wiki 解析 docx；空文档记为不可用"
 
   const wikiUrl = "https://demo.feishu.cn/wiki/W1";
   const wiki = await syncInterpretationDocs([wikiUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(wiki, { processed: 1, failed: 0 });
+  assertCounts(wiki, 1, 0);
   const [wikiRow] = await sql<{ title: string | null; content_html: string | null }[]>`SELECT title, content_html FROM source_table_docs WHERE url = ${wikiUrl}`;
   assert.equal(wikiRow!.title, "Wiki 里的解读文档", "docx meta 的文档名优先于 wiki 节点名");
   assert.ok(wikiRow!.content_html?.includes("wiki 里的解读"));
 
   const wrongWikiUrl = "https://demo.feishu.cn/wiki/W2";
   const wrongWiki = await syncInterpretationDocs([wrongWikiUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(wrongWiki, { processed: 0, failed: 1 });
+  assertCounts(wrongWiki, 0, 1);
   const [wrongRow] = await sql<{ error: string | null }[]>`SELECT error FROM source_table_docs WHERE url = ${wrongWikiUrl}`;
   assert.match(wrongRow!.error ?? "", /不支持的飞书文档类型/);
 
   const emptyUrl = "https://demo.feishu.cn/docx/D4";
   const empty = await syncInterpretationDocs([emptyUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(empty, { processed: 0, failed: 1 });
+  assertCounts(empty, 0, 1);
   const [emptyRow] = await sql<{ content_html: string | null; error: string | null }[]>`
     SELECT content_html, error FROM source_table_docs WHERE url = ${emptyUrl}`;
   assert.equal(emptyRow!.content_html, null);
@@ -374,7 +385,7 @@ test("不支持链接不发请求；wiki 解析 docx；空文档记为不可用"
 
   const failedBlocksUrl = "https://demo.feishu.cn/docx/D5";
   const failedBlocks = await syncInterpretationDocs([failedBlocksUrl], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
-  assert.deepEqual(failedBlocks, { processed: 0, failed: 1 });
+  assertCounts(failedBlocks, 0, 1);
   const [failedBlocksRow] = await sql<{ title: string | null; content_html: string | null; error: string | null }[]>`
     SELECT title, content_html, error FROM source_table_docs WHERE url = ${failedBlocksUrl}`;
   assert.equal(failedBlocksRow!.title, "抓块失败也留标题");
@@ -416,7 +427,7 @@ test("图片限额：单图 5MB、单文档 30 张与 20MB 总量，超限改外
     ["https://demo.feishu.cn/docx/MANY", "https://demo.feishu.cn/docx/BIG", "https://demo.feishu.cn/docx/TOTAL"],
     { token: "test", fetch: fetchImpl, requestGapMs: 0 },
   );
-  assert.deepEqual(result, { processed: 3, failed: 0 });
+  assertCounts(result, 3, 0);
   const [many] = await sql<{ content_html: string }[]>`SELECT content_html FROM source_table_docs WHERE url = ${"https://demo.feishu.cn/docx/MANY"}`;
   assert.equal((many!.content_html.match(/<img /g) ?? []).length, 30);
   assert.equal((many!.content_html.match(/图片未在站内展示/g) ?? []).length, 1);
@@ -511,4 +522,63 @@ test("表同步成功后触发文档快照，文档失败不回滚表同步；im
       else process.env[name] = value;
     }
   }
+});
+
+test("文档同步：失败后同 revision 自愈重试、成功同 revision 跳过正文并标记 skippedBody、force 强制重抓、进度每篇一次", async () => {
+  const doc: FakeDoc = {
+    revision: () => "1",
+    title: "自愈测试文档",
+    blockPages: () => [[blockPage(["p"]), paraBlock("p", "重试后的正文")]],
+    metaError: null,
+    blocksError: { code: 1770032, msg: "temporary forbidden" },
+  };
+  const { fetchImpl, calls } = fakeFeishu({ RETRY: doc });
+  const url = "https://demo.feishu.cn/docx/RETRY";
+  const blockRequests = () => calls.filter((call) => call.includes("/blocks")).length;
+
+  const first = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assertCounts(first, 0, 1);
+  assert.equal(first.results[0]!.ok, false);
+  assert.match(first.results[0]!.error ?? "", /temporary forbidden/);
+  const [failedRow] = await sql<{ content_html: string | null; error: string | null }[]>`SELECT content_html, error FROM source_table_docs WHERE url = ${url}`;
+  assert.equal(failedRow!.content_html, null);
+  assert.match(failedRow!.error ?? "", /temporary forbidden/);
+
+  doc.blocksError = null;
+  const beforeRetry = blockRequests();
+  const retried = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assertCounts(retried, 1, 0);
+  assert.equal(blockRequests(), beforeRetry + 1, "上次失败后即使 revision 相同也会重试正文");
+  const [healed] = await sql<{ content_html: string | null; error: string | null }[]>`SELECT content_html, error FROM source_table_docs WHERE url = ${url}`;
+  assert.match(healed!.content_html ?? "", /重试后的正文/);
+  assert.equal(healed!.error, null);
+
+  const beforeSkip = blockRequests();
+  const skipped = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assertCounts(skipped, 1, 0);
+  assert.equal(skipped.results[0]!.skippedBody, true);
+  assert.equal(blockRequests(), beforeSkip, "成功且 revision 未变时跳过正文抓取");
+
+  const forced = await syncInterpretationDocs([url], { token: "test", fetch: fetchImpl, requestGapMs: 0, force: true });
+  assertCounts(forced, 1, 0);
+  assert.equal(forced.results[0]!.skippedBody, undefined);
+  assert.equal(blockRequests(), beforeSkip + 1, "force 忽略 revision 缓存重抓正文");
+
+  const progress: Array<[number, number]> = [];
+  const batch = await syncInterpretationDocs([url, "https://demo.feishu.cn/sheets/UNSUPPORTED"], {
+    token: "test",
+    fetch: fetchImpl,
+    requestGapMs: 0,
+    onProgress: (done, total) => {
+      progress.push([done, total]);
+    },
+  });
+  assertCounts(batch, 1, 1);
+  assert.deepEqual(progress, [[1, 2], [2, 2]]);
+  assert.deepEqual(batch.results.map((item) => item.ok), [true, false]);
+  assert.equal(batch.results[0]!.skippedBody, true);
+
+  const badScheme = await syncInterpretationDocs(["ftp://demo.feishu.cn/docx/X"], { token: "test", fetch: fetchImpl, requestGapMs: 0 });
+  assertCounts(badScheme, 0, 1);
+  assert.match(badScheme.results[0]!.error ?? "", /不支持/);
 });

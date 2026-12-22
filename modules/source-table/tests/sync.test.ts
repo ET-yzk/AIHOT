@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { listRows, loadInterpretation, loadMedia, loadRow } from "../read.ts";
-import { importSnapshot, interpretationStatesOf, mapRecord, mapRecords, readWatermark, slugFor } from "../sync.ts";
+import { fetchRecordsByIds, importSnapshot, interpretationStatesOf, mapRecord, mapRecords, readWatermark, slugFor, writeRows } from "../sync.ts";
 
 const T = "st-test";
 
@@ -419,4 +419,82 @@ test("媒体只读取白名单缓存图片", async () => {
     VALUES (${svgToken}, 'image/svg+xml', ${Buffer.from("<svg/>")}, now())
     ON CONFLICT (token) DO UPDATE SET content_type = EXCLUDED.content_type`;
   assert.equal(await loadMedia(svgToken), null);
+});
+
+test("writeRows 按差异写入：未变行不更新 synced_at；subset 只增删改选中的记录", async () => {
+  const base = (id: string, code: string, title: string) => record(id, { 法规编号: code, 法规全称: richText(title), 地区: "中国" });
+  const id1 = `${T}-diff-1`;
+  const id2 = `${T}-diff-2`;
+  const id3 = `${T}-diff-3`;
+  await importSnapshot([base(id1, "DIFF-1", "原始一"), base(id2, "DIFF-2", "原始二")]);
+  await sql`UPDATE source_table_rows SET synced_at = '2020-01-01T00:00:00Z' WHERE record_id IN (${id1}, ${id2})`;
+
+  const changed = await writeRows(mapRecords([base(id1, "DIFF-1", "原始一"), base(id2, "DIFF-2", "改后的二")]), { mode: "snapshot" });
+  assert.deepEqual(changed, { created: 0, updated: 1, removed: 0 });
+  const timestamps = async () =>
+    new Map(
+      (await sql<{ record_id: string; synced_at: Date | string; title: string }[]>`
+        SELECT record_id, synced_at, title FROM source_table_rows WHERE record_id IN (${id1}, ${id2})`).map((row) => [
+        row.record_id,
+        { at: new Date(row.synced_at).toISOString(), title: row.title },
+      ]),
+    );
+  const afterChange = await timestamps();
+  assert.equal(afterChange.get(id1)!.at, "2020-01-01T00:00:00.000Z", "未变化行的 synced_at 不动");
+  assert.equal(afterChange.get(id2)!.title, "改后的二");
+  assert.notEqual(afterChange.get(id2)!.at, "2020-01-01T00:00:00.000Z");
+
+  const unchanged = await writeRows(mapRecords([base(id1, "DIFF-1", "原始一"), base(id2, "DIFF-2", "改后的二")]), { mode: "snapshot" });
+  assert.deepEqual(unchanged, { created: 0, updated: 0, removed: 0 });
+  assert.deepEqual(await timestamps(), afterChange, "内容未变时一行也不写");
+
+  const removed = await writeRows(mapRecords([base(id1, "DIFF-1", "原始一")]), { mode: "snapshot" });
+  assert.deepEqual(removed, { created: 0, updated: 0, removed: 1 });
+  assert.equal((await sql`SELECT 1 FROM source_table_rows WHERE record_id = ${id2}`).length, 0);
+
+  await importSnapshot([base(id1, "DIFF-1", "原始一"), base(id2, "DIFF-2", "原始二")]);
+  const subsetUpdate = await writeRows(mapRecords([base(id1, "DIFF-1", "只改一行")]), { mode: "subset", requestedIds: [id1] });
+  assert.deepEqual(subsetUpdate, { created: 0, updated: 1, removed: 0 });
+  const [kept] = await sql<{ title: string }[]>`SELECT title FROM source_table_rows WHERE record_id = ${id2}`;
+  assert.equal(kept!.title, "原始二", "subset 不动未选中的行");
+
+  const subsetSame = await writeRows(mapRecords([base(id2, "DIFF-2", "原始二")]), { mode: "subset", requestedIds: [id2] });
+  assert.deepEqual(subsetSame, { created: 0, updated: 0, removed: 0 });
+
+  const subsetRemoved = await writeRows([], { mode: "subset", requestedIds: [id1] });
+  assert.deepEqual(subsetRemoved, { created: 0, updated: 0, removed: 1 });
+  assert.equal((await sql`SELECT 1 FROM source_table_rows WHERE record_id = ${id1}`).length, 0);
+  assert.equal((await sql`SELECT 1 FROM source_table_rows WHERE record_id = ${id2}`).length, 1);
+
+  const subsetInsert = await writeRows(mapRecords([base(id3, "DIFF-3", "新增三")]), { mode: "subset", requestedIds: [id3] });
+  assert.deepEqual(subsetInsert, { created: 1, updated: 0, removed: 0 });
+
+  // 两条记录互换 slug：两阶段占位更新不应撞 UNIQUE(slug)。
+  const swapped = await writeRows(mapRecords([base(id2, "DIFF-3", "二改"), base(id3, "DIFF-2", "三改")]), { mode: "snapshot" });
+  assert.deepEqual(swapped, { created: 0, updated: 2, removed: 0 });
+  assert.equal((await loadRow("diff-2"))!.title, "三改");
+  assert.equal((await loadRow("diff-3"))!.title, "二改");
+});
+
+test("fetchRecordsByIds 分批 100 条并返回缺失 ID", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; recordIds: string[] }> = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const body = JSON.parse(String(init?.body ?? "{}")) as { record_ids: string[] };
+    calls.push({ url, recordIds: body.record_ids });
+    const records = body.record_ids.filter((id) => id !== "missing-1").map((id) => ({ record_id: id, fields: {} }));
+    return new Response(JSON.stringify({ code: 0, data: { records } }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const ids = Array.from({ length: 105 }, (_, i) => `rec-${i}`);
+    const result = await fetchRecordsByIds("tok", "app", "tbl", [...ids, "missing-1", "rec-0"]);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]!.url.includes("/bitable/v1/apps/app/tables/tbl/records/batch_get"), true);
+    assert.deepEqual(calls.map((call) => call.recordIds.length), [100, 6]);
+    assert.equal(result.records.length, 105);
+    assert.deepEqual(result.missingIds, ["missing-1"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

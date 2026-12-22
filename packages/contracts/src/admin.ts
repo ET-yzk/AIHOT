@@ -511,3 +511,169 @@ export interface AdminGoldView {
   board: AdminGoldBoard;
   report: AdminGoldReport;
 }
+
+// 法规信源后台管理台（/admin/source-table）
+
+/** 后台日程预设（前后端共用展示与校验提示）。 */
+export const SOURCE_TABLE_SCHEDULE_PRESETS: ReadonlyArray<{ label: string; cron: string }> = [
+  { label: "每 30 分钟", cron: "*/30 * * * *" },
+  { label: "每 1 小时", cron: "0 * * * *" },
+  { label: "每 3 小时", cron: "0 */3 * * *" },
+  { label: "每 6 小时", cron: "0 */6 * * *" },
+  { label: "每 12 小时", cron: "0 */12 * * *" },
+  { label: "每 24 小时（00:00）", cron: "0 0 * * *" },
+  { label: "每天 02:00", cron: "0 2 * * *" },
+];
+
+export type AdminSourceTableInterpretationFilter = "all" | "none" | "regulation" | "business";
+
+export interface AdminSourceTableQuery {
+  q?: string;
+  region?: string;
+  interpretation?: AdminSourceTableInterpretationFilter;
+  page?: number;
+  runPage?: number;
+}
+
+export interface AdminSourceTableSchedule {
+  enabled: boolean;
+  cron: string;
+  effective_cron: string | null;
+  source: "settings" | "env";
+  deploy_enabled: boolean;
+  updated_at: Timestamp | null;
+  updated_by: string | null;
+  next_runs: Timestamp[];
+}
+
+export interface AdminSourceTableScheduleInput {
+  enabled: boolean;
+  cron: string;
+  reason: string;
+}
+
+export interface AdminSourceTableRunSummary {
+  phase?: string;
+  reason?: string;
+  rows?: { created: number; updated: number; removed: number };
+  docs?: { total: number; processed: number; failed: number };
+  processed?: number;
+  total?: number;
+}
+
+export type AdminSourceTableRunTrigger = "schedule" | "manual";
+export type AdminSourceTableRunScope = "table" | "rows" | "docs";
+export type AdminSourceTableRunStatus = "queued" | "running" | "ok" | "partial" | "failed" | "skipped";
+
+export interface AdminSourceTableRun {
+  id: number;
+  trigger_kind: AdminSourceTableRunTrigger;
+  scope: AdminSourceTableRunScope;
+  status: AdminSourceTableRunStatus;
+  actor: string;
+  target_count: number;
+  summary: AdminSourceTableRunSummary | null;
+  error: string | null;
+  created_at: Timestamp;
+  started_at: Timestamp | null;
+  finished_at: Timestamp | null;
+}
+
+export interface AdminSourceTableRow {
+  record_id: string;
+  slug: string;
+  code: string | null;
+  title: string;
+  region: string | null;
+  lifecycle: string | null;
+  publish_org: string | null;
+  vehicle_class: string | null;
+  regulation_interpretation_state: string | null;
+  business_interpretation_state: string | null;
+  regulation_interpretation_url: string | null;
+  business_interpretation_url: string | null;
+  published_on: string | null;
+  effective_on: string | null;
+  checked_on: string | null;
+  updated_on: string | null;
+  created_on: string | null;
+}
+
+export interface AdminSourceTableDoc {
+  url: string;
+  title: string | null;
+  revision_id: string | null;
+  ready: boolean;
+  has_body: boolean;
+  synced_at: Timestamp | null;
+  attempted_at: Timestamp | null;
+  error: string | null;
+  comment_count: number;
+  linked_rows: number;
+  linked_codes: string[];
+}
+
+/** 部署级信源表配置（环境变量 / integrations 凭据分组，页面只读展示；App Token 脱敏）。 */
+export interface AdminSourceTableConfig {
+  table_name: string;
+  app_token_masked: string | null;
+  table_id: string | null;
+  web_url: string | null;
+  deploy_enabled: boolean;
+  default_cron: string;
+}
+
+export interface AdminSourceTableResponse {
+  configured: boolean;
+  deploy_enabled: boolean;
+  feishu_web_url: string | null;
+  missing_env: string[];
+  config: AdminSourceTableConfig;
+  overview: {
+    rows: number;
+    docs: number;
+    docs_ready: number;
+    docs_failed: number;
+    comments: number;
+    last_sync: {
+      status: string;
+      at: Timestamp | null;
+      last_ok_at: Timestamp | null;
+      rows: number;
+      created: number;
+      updated: number;
+      removed: number;
+      error: string | null;
+      every: string;
+    };
+  };
+  schedule: AdminSourceTableSchedule;
+  active_run: AdminSourceTableRun | null;
+  rows: {
+    items: AdminSourceTableRow[];
+    page: number;
+    page_size: number;
+    total: number;
+    has_more: boolean;
+    regions: string[];
+  };
+  docs: AdminSourceTableDoc[];
+  runs: {
+    items: AdminSourceTableRun[];
+    page: number;
+    page_size: number;
+    total: number;
+    has_more: boolean;
+  };
+}
+
+export interface AdminSourceTableRefreshInput {
+  scope: "table" | "rows" | "docs";
+  record_ids?: string[];
+  urls?: string[];
+  force?: boolean;
+}
+
+export interface AdminSourceTableRefreshResult {
+  run: AdminSourceTableRun;
+}

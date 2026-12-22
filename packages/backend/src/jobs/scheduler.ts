@@ -110,6 +110,20 @@ export function floorToMinute(ms: number): number {
   return Math.floor(ms / MINUTE_MS) * MINUTE_MS;
 }
 
+/** Next `count` Beijing-time slots strictly after the minute containing `fromMs`, looking up to 366 days ahead. */
+export function nextRunTimes(cron: string, count = 3, fromMs = Date.now()): string[] {
+  const parsed = parseCron(cron);
+  const out: string[] = [];
+  if (count <= 0) return out;
+  const start = floorToMinute(fromMs);
+  const limit = 366 * 24 * 60;
+  for (let i = 1; i <= limit && out.length < count; i++) {
+    const at = start + i * MINUTE_MS;
+    if (matchesCron(parsed, at)) out.push(new Date(at).toISOString());
+  }
+  return out;
+}
+
 /** Latest minute slot strictly after `afterMinuteMs` and at or before `upToMinuteMs` matching `cron`. */
 export function latestCronSlotBetween(cron: ParsedCron, afterMinuteMs: number, upToMinuteMs: number): number | null {
   const hi = floorToMinute(upToMinuteMs);
@@ -185,7 +199,13 @@ export interface SchedulerHandle {
 
 interface Entry {
   schedule: Scheduled;
-  parsed: ParsedCron;
+  /** null when paused by cronSource (no cron matches until resumed). */
+  parsed: ParsedCron | null;
+  /** The cron currently in force; null when paused. */
+  effectiveCron: string | null;
+  paused: boolean;
+  /** Last cronSource error signature, so an invalid value is logged once rather than every tick. */
+  lastSourceError?: string;
   throttle: ThrottleState;
 }
 
@@ -229,11 +249,44 @@ export async function startScheduler(
   const nowFn = opts.now ?? Date.now;
   const autoTick = opts.autoTick ?? true;
   const retryDelayMs = opts.retryDelayMs ?? DEFAULT_ONCE_RETRY_DELAY_MS;
-  const entries: Entry[] = schedules.map((schedule) => ({
-    schedule,
-    parsed: parseCron(schedule.cron),
-    throttle: { lastPersistedAt: 0, lastWasError: false, lastWasAnomaly: false },
-  }));
+  const entries: Entry[] = await Promise.all(
+    schedules.map(async (schedule): Promise<Entry> => {
+      let effectiveCron: string | null = schedule.cron;
+      let parsed: ParsedCron | null = null;
+      let paused = false;
+      if (schedule.cronSource) {
+        try {
+          const source = await schedule.cronSource();
+          if (source === null) {
+            effectiveCron = null;
+            paused = true;
+          } else if (typeof source === "string" && source.trim() !== "") {
+            effectiveCron = source.trim();
+            parsed = parseCron(effectiveCron);
+          } else {
+            throw new Error(`cronSource returned invalid value: ${JSON.stringify(source)}`);
+          }
+        } catch (error) {
+          console.error(JSON.stringify({
+            level: "error", svc: "worker", release: process.env.AIHOT_RELEASE ?? "dev",
+            msg: "schedule cronSource failed at startup; falling back to static cron", job: schedule.name, err: logError(error),
+          }));
+          effectiveCron = schedule.cron;
+          parsed = parseCron(effectiveCron);
+          paused = false;
+        }
+      } else {
+        parsed = parseCron(schedule.cron);
+      }
+      return {
+        schedule,
+        parsed,
+        effectiveCron,
+        paused,
+        throttle: { lastPersistedAt: 0, lastWasError: false, lastWasAnomaly: false },
+      };
+    }),
+  );
 
   // 1. Load prior registry + any legacy pg-boss schedules (to preserve createdOn on first migration).
   const [[savedRow], legacySchedules] = await Promise.all([
@@ -278,8 +331,18 @@ export async function startScheduler(
   const registry: ScheduleRegistry = {};
   const missedRuns: Array<{ entry: Entry; slotMs: number }> = [];
   for (const entry of entries) {
-    const { name, cron, missed } = entry.schedule;
+    const { name, missed } = entry.schedule;
     const createdAt = prev[name]?.createdAt ?? legacyCreated.get(name) ?? nowIso;
+    if (entry.paused) {
+      const prior = prev[name];
+      registry[name] = {
+        cron: prior?.cron ?? entry.schedule.cron,
+        createdAt,
+        ...(prior?.lastSlot ? { lastSlot: prior.lastSlot } : {}),
+      };
+      continue;
+    }
+    const cron = entry.effectiveCron ?? entry.schedule.cron;
     if (missed === "once") {
       const savedSlot = prev[name]?.lastSlot;
       const okSlot = seededLastRun.get(name);
@@ -287,7 +350,7 @@ export async function startScheduler(
       const priorSlot = latestCompleted ?? legacyFloor(name) ?? currentMinuteIso;
       registry[name] = { cron, createdAt, lastSlot: priorSlot };
       const afterMs = Date.parse(priorSlot);
-      if (Number.isFinite(afterMs)) {
+      if (entry.parsed && Number.isFinite(afterMs)) {
         const missedSlot = latestCronSlotBetween(entry.parsed, afterMs, currentMinute);
         if (missedSlot !== null) missedRuns.push({ entry, slotMs: missedSlot });
       }
@@ -321,6 +384,91 @@ export async function startScheduler(
   let stopping = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastTickMinute = currentMinute;
+
+  const persistScheduleCron = async (name: string, cron: string, slotMs: number): Promise<void> => {
+    const slotIso = new Date(slotMs).toISOString();
+    await sql`
+      UPDATE settings
+      SET value = jsonb_set(
+            jsonb_set(value, ARRAY[${name}, 'cron']::text[], to_jsonb(${cron}::text), true),
+            ARRAY[${name}, 'lastSlot']::text[], to_jsonb(${slotIso}::text), true
+          ),
+          updated_by = 'worker',
+          updated_at = now()
+      WHERE key = ${WORKER_SCHEDULES_KEY}
+        AND value ? ${name}`;
+  };
+
+  // Every tick first asks each dynamic schedule for its current cron: a valid change applies immediately
+  // (registry updated with lastSlot = tick minute so the old cron never catches up), null pauses without
+  // deleting the registry entry, and an error/invalid value keeps the previous valid cron.
+  const refreshDynamicCron = async (slotMs: number): Promise<void> => {
+    for (const entry of entries) {
+      const source = entry.schedule.cronSource;
+      if (!source) continue;
+      let next: string | null;
+      try {
+        next = await source();
+      } catch (error) {
+        const logged = logError(error);
+        const signature = JSON.stringify(logged);
+        if (entry.lastSourceError !== signature) {
+          entry.lastSourceError = signature;
+          console.error(JSON.stringify({
+            level: "error", svc: "worker", release: process.env.AIHOT_RELEASE ?? "dev",
+            msg: "schedule cronSource failed; keeping previous cron", job: entry.schedule.name, err: logged,
+          }));
+        }
+        continue;
+      }
+      if (next === null) {
+        entry.lastSourceError = undefined;
+        if (!entry.paused || entry.parsed !== null) {
+          entry.paused = true;
+          entry.parsed = null;
+          entry.effectiveCron = null;
+        }
+        continue;
+      }
+      if (typeof next !== "string" || next.trim() === "") {
+        const signature = `empty:${JSON.stringify(next)}`;
+        if (entry.lastSourceError !== signature) {
+          entry.lastSourceError = signature;
+          console.error(JSON.stringify({
+            level: "error", svc: "worker", release: process.env.AIHOT_RELEASE ?? "dev",
+            msg: "schedule cronSource returned empty or non-string cron; keeping previous cron", job: entry.schedule.name,
+          }));
+        }
+        continue;
+      }
+      const cron = next.trim();
+      let parsed: ParsedCron;
+      try {
+        parsed = parseCron(cron);
+      } catch (error) {
+        const signature = `parse:${cron}:${error instanceof Error ? error.message : String(error)}`;
+        if (entry.lastSourceError !== signature) {
+          entry.lastSourceError = signature;
+          console.error(JSON.stringify({
+            level: "error", svc: "worker", release: process.env.AIHOT_RELEASE ?? "dev",
+            msg: "schedule cronSource returned unparseable cron; keeping previous cron", job: entry.schedule.name, cron, err: logError(error),
+          }));
+        }
+        continue;
+      }
+      entry.lastSourceError = undefined;
+      if (!entry.paused && entry.effectiveCron === cron && entry.parsed) continue;
+      entry.effectiveCron = cron;
+      entry.parsed = parsed;
+      entry.paused = false;
+      await persistScheduleCron(entry.schedule.name, cron, slotMs).catch((error) => {
+        console.error(JSON.stringify({
+          level: "error", svc: "worker", release: process.env.AIHOT_RELEASE ?? "dev",
+          msg: "persist schedule cron failed", job: entry.schedule.name, err: logError(error),
+        }));
+      });
+    }
+  };
 
   const waitRetryDelay = (ms: number): Promise<boolean> => {
     if (ms <= 0) return Promise.resolve(!stopping && !shutdownSignal.signal.aborted);
@@ -391,8 +539,11 @@ export async function startScheduler(
   const tickAt = async (instantMs: number): Promise<void> => {
     if (stopping || shutdownSignal.signal.aborted) return;
     const slot = floorToMinute(instantMs);
+    await refreshDynamicCron(slot);
+    if (stopping || shutdownSignal.signal.aborted) return;
     const launched: Promise<void>[] = [];
     for (const entry of entries) {
+      if (entry.paused || !entry.parsed) continue;
       if (matchesCron(entry.parsed, slot)) {
         const p = launch(entry, slot);
         if (p) launched.push(p);
@@ -409,18 +560,26 @@ export async function startScheduler(
       timer = null;
       if (stopping || shutdownSignal.signal.aborted) return;
       const nowSlot = floorToMinute(nowFn());
-      if (nowSlot > lastTickMinute) {
-        const from = Math.max(lastTickMinute + MINUTE_MS, nowSlot - MAX_STALL_MINUTES * MINUTE_MS);
-        const due = new Map<string, { entry: Entry; slotMs: number }>();
-        for (let t = from; t <= nowSlot; t += MINUTE_MS) {
-          for (const entry of entries) {
-            if (matchesCron(entry.parsed, t)) due.set(entry.schedule.name, { entry, slotMs: t });
+      void (async () => {
+        try {
+          if (nowSlot > lastTickMinute) {
+            await refreshDynamicCron(nowSlot);
+            if (stopping || shutdownSignal.signal.aborted) return;
+            const from = Math.max(lastTickMinute + MINUTE_MS, nowSlot - MAX_STALL_MINUTES * MINUTE_MS);
+            const due = new Map<string, { entry: Entry; slotMs: number }>();
+            for (let t = from; t <= nowSlot; t += MINUTE_MS) {
+              for (const entry of entries) {
+                if (entry.paused || !entry.parsed) continue;
+                if (matchesCron(entry.parsed, t)) due.set(entry.schedule.name, { entry, slotMs: t });
+              }
+            }
+            lastTickMinute = nowSlot;
+            for (const { entry, slotMs } of due.values()) launch(entry, slotMs);
           }
+        } finally {
+          scheduleNextTick();
         }
-        lastTickMinute = nowSlot;
-        for (const { entry, slotMs } of due.values()) launch(entry, slotMs);
-      }
-      scheduleNextTick();
+      })();
     }, delayMs);
     timer.unref();
   };

@@ -27,7 +27,7 @@ export function useAdminAction() {
       method: "POST" | "PATCH" | "PUT" | "DELETE",
       path: string,
       body?: unknown,
-      opts: { success?: string; label?: string; revalidate?: boolean } = {},
+      opts: { success?: string; label?: string; revalidate?: boolean; onError?: (message: string) => void } = {},
     ): Promise<T | null> => {
       const label = opts.label ?? `${method} ${path}`;
       // The same command retried after a failure keeps its key, so paid work is not repeated.
@@ -55,7 +55,9 @@ export function useAdminAction() {
         // null means failure to callers; an empty success (204) is an empty object.
         return (json ?? {}) as T;
       } catch (error) {
-        toast(error instanceof AdminError ? error.message : "网络错误，请稍后再试", "error");
+        const message = error instanceof AdminError ? error.message : "网络错误，请稍后再试";
+        if (opts.onError) opts.onError(message);
+        else toast(message, "error");
         return null;
       } finally {
         setPending(null);

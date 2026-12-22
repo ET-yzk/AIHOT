@@ -1,11 +1,15 @@
 // Feishu 多维表格「信源表_v2.0」→ Postgres 的入站镜像 (docs/implement/source-table/03-实现方案.md §3).
 // 页面和 /api/site/source-table 只读数据库，不请求飞书；只有本文件（表同步）和 interpretations.ts
 // （解读文档快照）会发出外部请求。A table run either replaces every row or changes nothing.
+import { isDeepStrictEqual } from "node:util";
 import { beijingDate } from "@aihot/contracts/time";
-import { config, credential } from "@aihot/backend/config";
 import { sql } from "@aihot/backend/db";
-import { FEISHU_API, tenantToken } from "./feishu.ts";
-import { collectDocUrls, syncInterpretationDocs } from "./interpretations.ts";
+import { everyLabel, syncConfig } from "./config.ts";
+import { FEISHU_API } from "./feishu.ts";
+import { effectiveSchedule } from "./schedule.ts";
+
+export { everyLabel, syncConfig } from "./config.ts";
+export type { SourceTableConfig } from "./config.ts";
 
 const PAGE_SIZE = 500;
 /** A full table is 104 rows; anything past this means the id points at something else. */
@@ -79,46 +83,6 @@ export interface SourceTableRow {
   raw: Record<string, unknown>;
 }
 
-/** What the module needs from the environment; the page shows the first missing piece by name. */
-export interface SourceTableConfig {
-  appToken: string | null;
-  tableId: string | null;
-  webUrl: string | null;
-  enabled: boolean;
-  cron: string;
-  configured: boolean;
-}
-
-export function syncConfig(): SourceTableConfig {
-  const appToken = credential("integrations", "FEISHU_SOURCE_TABLE_APP_TOKEN");
-  const tableId = credential("integrations", "FEISHU_SOURCE_TABLE_TABLE_ID");
-  return {
-    appToken,
-    tableId,
-    webUrl: credential("integrations", "FEISHU_SOURCE_TABLE_WEB_URL"),
-    enabled: config.sourceTableSyncEnabled,
-    cron: config.sourceTableSyncCron,
-    configured: Boolean(appToken && tableId),
-  };
-}
-
-/** The page prints this next to the dot; derived so a cron change does not need a code change. */
-export function everyLabel(cron: string): string {
-  const m = /^\*\/(\d+) \* \* \* \*$/.exec(cron.trim());
-  if (m) {
-    const minutes = Number(m[1]);
-    if (minutes % 60 === 0) return `每 ${minutes / 60} 小时`;
-    return `每 ${minutes} 分钟`;
-  }
-  const hourly = /^(\d+) \*\/ ?(\d+) \* \* \*$/.exec(cron.trim()) ?? /^0 \*\/(\d+) \* \* \*$/.exec(cron.trim());
-  if (hourly) {
-    const hours = Number(hourly[hourly.length - 1]);
-    if (Number.isFinite(hours) && hours > 0) return `每 ${hours} 小时`;
-  }
-  if (/^0 \* \* \* \*$/.test(cron.trim())) return "每小时";
-  return cron;
-}
-
 // --- Feishu -----------------------------------------------------------------------------------------
 
 interface FeishuRecord {
@@ -132,7 +96,7 @@ interface FeishuListResponse {
   data?: { items?: FeishuRecord[]; has_more?: boolean; page_token?: string };
 }
 
-async function fetchRecords(token: string, appToken: string, tableId: string): Promise<FeishuRecord[]> {
+export async function fetchRecords(token: string, appToken: string, tableId: string): Promise<FeishuRecord[]> {
   const out: FeishuRecord[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < 20; page++) {
@@ -151,6 +115,34 @@ async function fetchRecords(token: string, appToken: string, tableId: string): P
     if (out.length > MAX_ROWS) throw new Error(`记录数超过 ${MAX_ROWS}，表的 id 可能指错了`);
   }
   return out;
+}
+
+/** 按记录 ID 取数（batch_get，每批 100 条）：返回存在的记录与缺失的 ID（缺失视为飞书已删除）。 */
+export async function fetchRecordsByIds(
+  token: string,
+  appToken: string,
+  tableId: string,
+  recordIds: string[],
+): Promise<{ records: FeishuRecord[]; missingIds: string[] }> {
+  const requested = [...new Set(recordIds)];
+  const records: FeishuRecord[] = [];
+  for (let offset = 0; offset < requested.length; offset += 100) {
+    const chunk = requested.slice(offset, offset + 100);
+    const res = await fetch(`${FEISHU_API}/bitable/v1/apps/${appToken}/tables/${tableId}/records/batch_get`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ record_ids: chunk }),
+    });
+    const json = (await res.json()) as {
+      code: number;
+      msg?: string;
+      data?: { records?: FeishuRecord[]; items?: FeishuRecord[] };
+    };
+    if (json.code !== 0) throw new Error(`读多维表格失败：${json.msg ?? json.code}`);
+    records.push(...(json.data?.records ?? json.data?.items ?? []));
+  }
+  const returned = new Set(records.map((record) => record.record_id));
+  return { records, missingIds: requested.filter((id) => !returned.has(id)) };
 }
 
 // --- Mapping ----------------------------------------------------------------------------------------
@@ -357,14 +349,13 @@ export function mapRecord(record: FeishuRecord, taken = new Set<string>()): Sour
   };
 }
 
-export function mapRecords(records: FeishuRecord[]): SourceTableRow[] {
-  const taken = new Set<string>();
+export function mapRecords(records: FeishuRecord[], taken: Set<string> = new Set()): SourceTableRow[] {
   return records.map((record) => mapRecord(record, taken));
 }
 
 // --- Writing ----------------------------------------------------------------------------------------
 
-interface RowDiff {
+export interface RowDiff {
   created: number;
   updated: number;
   removed: number;
@@ -379,30 +370,121 @@ const COLUMNS = [
   "source_t1", "source_t2", "source_t3", "checked_on", "created_on", "updated_on", "raw",
 ] as const;
 
+/** Incoming row as the DB columns hold it (dates are YYYY-MM-DD text, raw is the jsonb object). */
+function rowValues(row: SourceTableRow): Record<string, unknown> {
+  return {
+    record_id: row.recordId,
+    slug: row.slug,
+    code: row.code,
+    title: row.title,
+    region: row.region,
+    lifecycle: row.lifecycle,
+    business_categories: row.businessCategories,
+    product_functions: row.productFunctions,
+    cert_type: row.certType,
+    publish_org: row.publishOrg,
+    apply_countries: row.applyCountries,
+    vehicle_types: row.vehicleTypes,
+    vehicle_class: row.vehicleClass,
+    published_on: row.publishedOn,
+    revised_on: row.revisedOn,
+    effective_on: row.effectiveOn,
+    comment_deadline: row.commentDeadline,
+    report_deadline: row.reportDeadline,
+    origin_url: row.originUrl,
+    archived_state: row.archivedState,
+    origin_mode: row.originMode,
+    corroboration: row.corroboration,
+    corroboration_policy: row.corroborationPolicy,
+    subscription_state: row.subscriptionState,
+    regulation_interpretation_state: row.regulationInterpretationState,
+    business_interpretation_state: row.businessInterpretationState,
+    owners: row.owners,
+    regulation_interpretation_url: row.regulationInterpretationUrl,
+    business_interpretation_url: row.businessInterpretationUrl,
+    summary: row.summary,
+    impact: row.impact,
+    source_t1: row.sourceT1,
+    source_t2: row.sourceT2,
+    source_t3: row.sourceT3,
+    checked_on: row.checkedOn,
+    created_on: row.createdOn,
+    updated_on: row.updatedOn,
+    raw: row.raw,
+  };
+}
+
 /**
- * Replaces the mirror inside one transaction: DELETE then INSERT, never an upsert — a row whose slug
- * changed would otherwise collide with its own copy. The advisory lock keeps two runs (the schedule and
- * a manual import) from interleaving.
+ * Applies rows inside one transaction under the sync advisory lock.
+ * - snapshot: insert new records, update only truly changed records (synced_at moves only for inserted/changed), delete missing records.
+ * - subset: only rows in requestedIds are candidates for deletion when absent from rows; other local rows stay untouched.
+ * Unchanged rows are not written, so their synced_at is preserved.
  */
-export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
+export async function writeRows(
+  rows: SourceTableRow[],
+  options: { mode?: "snapshot" | "subset"; requestedIds?: string[] } = {},
+): Promise<RowDiff> {
+  const mode = options.mode ?? "snapshot";
+  const requestedIds = mode === "subset" ? [...new Set(options.requestedIds ?? [])] : [];
+  const incomingIds = new Set(rows.map((row) => row.recordId));
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK_KEY}))`;
-    const before = await tx<{ record_id: string; slug: string }[]>`SELECT record_id, slug FROM source_table_rows`;
-    const oldIds = new Set(before.map((r) => r.record_id));
-    const oldSlugs = new Map(before.map((r) => [r.record_id, r.slug]));
-    const newIds = new Set(rows.map((r) => r.recordId));
-    // 同一条记录 slug 变了：旧地址留作别名，跳到它现在的 slug。与整表替换同一事务。
+    const before = await tx<Record<string, unknown>[]>`
+      SELECT record_id, slug, code, title, region, lifecycle, business_categories, product_functions,
+        cert_type, publish_org, apply_countries, vehicle_types, vehicle_class,
+        published_on::text AS published_on, revised_on::text AS revised_on, effective_on::text AS effective_on,
+        comment_deadline::text AS comment_deadline, report_deadline::text AS report_deadline,
+        origin_url, archived_state, origin_mode, corroboration, corroboration_policy, subscription_state,
+        regulation_interpretation_state, business_interpretation_state, owners,
+        regulation_interpretation_url, business_interpretation_url, summary, impact,
+        source_t1, source_t2, source_t3,
+        checked_on::text AS checked_on, created_on::text AS created_on, updated_on::text AS updated_on, raw
+      FROM source_table_rows`;
+    const existing = new Map(before.map((row) => [String(row.record_id), row]));
+    const existingIds = [...existing.keys()];
+    const deleteIds =
+      mode === "subset"
+        ? requestedIds.filter((id) => existing.has(id) && !incomingIds.has(id))
+        : existingIds.filter((id) => !incomingIds.has(id));
+    for (const id of deleteIds) {
+      await tx`DELETE FROM source_table_rows WHERE record_id = ${id}`;
+    }
+    const inserts: SourceTableRow[] = [];
+    const updates: SourceTableRow[] = [];
     for (const row of rows) {
-      const oldSlug = oldSlugs.get(row.recordId);
-      if (oldSlug && oldSlug !== row.slug) {
+      const old = existing.get(row.recordId);
+      if (!old) {
+        inserts.push(row);
+        continue;
+      }
+      const next = rowValues(row);
+      let changed = false;
+      for (const column of COLUMNS) {
+        if (!isDeepStrictEqual(old[column], next[column])) {
+          changed = true;
+          break;
+        }
+      }
+      if (changed) updates.push(row);
+    }
+    // 同一条记录 slug 变了：旧地址留作别名，与写入同一事务。
+    const slugChanged: SourceTableRow[] = [];
+    for (const row of updates) {
+      const oldSlug = String(existing.get(row.recordId)!.slug);
+      if (oldSlug !== row.slug) {
+        slugChanged.push(row);
         await tx`
           INSERT INTO source_table_slug_aliases (slug, record_id)
           VALUES (${oldSlug}, ${row.recordId})
           ON CONFLICT (slug) DO UPDATE SET record_id = EXCLUDED.record_id`;
       }
     }
-    await tx`DELETE FROM source_table_rows`;
-    for (const row of rows) {
+    // Two-phase slug updates: move changing rows to unique placeholders first so old slugs are freed
+    // before any target slug is assigned (otherwise swaps / deletes + inserts would collide on UNIQUE(slug)).
+    for (const row of slugChanged) {
+      await tx`UPDATE source_table_rows SET slug = ${"__tmp__" + row.recordId} WHERE record_id = ${row.recordId}`;
+    }
+    for (const row of inserts) {
       await tx`
         INSERT INTO source_table_rows (${tx(COLUMNS as unknown as string[])})
         VALUES (
@@ -417,12 +499,24 @@ export async function writeRows(rows: SourceTableRow[]): Promise<RowDiff> {
           ${row.checkedOn}, ${row.createdOn}, ${row.updatedOn}, ${tx.json(row.raw as never)}
         )`;
     }
-    await tx`UPDATE source_table_rows SET synced_at = now()`;
-    let created = 0;
-    for (const id of newIds) if (!oldIds.has(id)) created++;
-    let removed = 0;
-    for (const id of oldIds) if (!newIds.has(id)) removed++;
-    return { created, updated: rows.length - created, removed };
+    for (const row of updates) {
+      await tx`
+        UPDATE source_table_rows SET
+          slug = ${row.slug}, code = ${row.code}, title = ${row.title}, region = ${row.region}, lifecycle = ${row.lifecycle},
+          business_categories = ${row.businessCategories}, product_functions = ${row.productFunctions}, cert_type = ${row.certType},
+          publish_org = ${row.publishOrg}, apply_countries = ${row.applyCountries}, vehicle_types = ${row.vehicleTypes}, vehicle_class = ${row.vehicleClass},
+          published_on = ${row.publishedOn}, revised_on = ${row.revisedOn}, effective_on = ${row.effectiveOn},
+          comment_deadline = ${row.commentDeadline}, report_deadline = ${row.reportDeadline}, origin_url = ${row.originUrl},
+          archived_state = ${row.archivedState}, origin_mode = ${row.originMode}, corroboration = ${row.corroboration},
+          corroboration_policy = ${row.corroborationPolicy}, subscription_state = ${row.subscriptionState},
+          regulation_interpretation_state = ${row.regulationInterpretationState}, business_interpretation_state = ${row.businessInterpretationState},
+          owners = ${row.owners}, regulation_interpretation_url = ${row.regulationInterpretationUrl}, business_interpretation_url = ${row.businessInterpretationUrl},
+          summary = ${row.summary}, impact = ${row.impact}, source_t1 = ${row.sourceT1}, source_t2 = ${row.sourceT2}, source_t3 = ${row.sourceT3},
+          checked_on = ${row.checkedOn}, created_on = ${row.createdOn}, updated_on = ${row.updatedOn}, raw = ${tx.json(row.raw as never)},
+          synced_at = now()
+        WHERE record_id = ${row.recordId}`;
+    }
+    return { created: inserts.length, updated: updates.length, removed: deleteIds.length };
   });
 }
 
@@ -456,60 +550,54 @@ async function saveWatermark(next: SourceTableWatermark): Promise<SourceTableWat
   return next;
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Runs one sync. Never throws: a failure is recorded in the watermark and shown on the page. */
-export async function syncSourceTable(): Promise<SourceTableWatermark> {
-  const cfg = syncConfig();
+/** Records a successful whole-table sync in the watermark (only table-scope runs call this). */
+export async function markTableSyncSuccess(at: string, rows: number, diff: RowDiff): Promise<SourceTableWatermark> {
   const previous = await readWatermark();
-  const at = new Date().toISOString();
-  const fail = (error: string) =>
-    saveWatermark({
-      ...previous,
-      status: "failed",
-      at,
-      rows: previous.rows,
-      error,
-      runs: [{ at, ok: false, rows: 0, error }, ...previous.runs].slice(0, RUNS_KEPT),
-    });
-
-  if (!cfg.configured) return fail("FEISHU_SOURCE_TABLE_APP_TOKEN / FEISHU_SOURCE_TABLE_TABLE_ID 未配置");
-
-  try {
-    const records = await fetchRecords(await tenantToken(), cfg.appToken!, cfg.tableId!);
-    if (records.length === 0) throw new Error("飞书返回 0 条记录，已放弃写入（避免清空本地镜像）");
-    const rows = mapRecords(records);
-    const diff = await writeRows(rows);
-    const watermark = await saveWatermark({
-      status: "ok",
-      at,
-      lastOkAt: at,
-      rows: rows.length,
-      ...diff,
-      error: null,
-      runs: [{ at, ok: true, rows: rows.length }, ...previous.runs].slice(0, RUNS_KEPT),
-    });
-    // 表行已提交后再抓解读文档；单份文档失败只记在 source_table_docs，不影响本次表同步结果。
-    try {
-      await syncInterpretationDocs(collectDocUrls(rows));
-    } catch {
-      // 表镜像已经写好；文档快照留到下一轮或手工修复后再更新。
-    }
-    return watermark;
-  } catch (error) {
-    return fail(message(error));
-  }
+  return saveWatermark({
+    status: "ok",
+    at,
+    lastOkAt: at,
+    rows,
+    ...diff,
+    error: null,
+    runs: [{ at, ok: true, rows }, ...previous.runs].slice(0, RUNS_KEPT),
+  });
 }
 
-/** The status the page shows, resolving the environment-only states at read time. */
+/** Records a failed whole-table sync without touching rows or the last successful timestamp. */
+export async function markTableSyncFailure(error: string, at = new Date().toISOString()): Promise<SourceTableWatermark> {
+  const previous = await readWatermark();
+  return saveWatermark({
+    ...previous,
+    status: "failed",
+    at,
+    rows: previous.rows,
+    error,
+    runs: [{ at, ok: false, rows: 0, error }, ...previous.runs].slice(0, RUNS_KEPT),
+  });
+}
+
+/**
+ * Runs one scheduled whole-table sync through the unified refresh engine. Expected sync failures are
+ * recorded in the watermark and the refresh run; an active run records a skipped run and leaves the
+ * watermark alone.
+ */
+export async function syncSourceTable(): Promise<SourceTableWatermark> {
+  const { runScheduledTableSync } = await import("./refresh.ts");
+  await runScheduledTableSync();
+  return readWatermark();
+}
+
+/** The status the page shows, resolving environment/schedule states at read time. */
 export async function syncState(): Promise<SourceTableWatermark & { every: string; webUrl: string | null }> {
   const cfg = syncConfig();
   const watermark = await readWatermark();
-  const every = everyLabel(cfg.cron);
+  const schedule = await effectiveSchedule();
+  const every = everyLabel(schedule.cron);
   if (!cfg.configured) return { ...watermark, status: "unconfigured", every, webUrl: null };
-  if (!cfg.enabled) return { ...watermark, status: watermark.lastOkAt ? "disabled" : "never", every, webUrl: cfg.webUrl };
+  if (!schedule.deployEnabled || !schedule.enabled) {
+    return { ...watermark, status: watermark.lastOkAt ? "disabled" : "never", every, webUrl: cfg.webUrl };
+  }
   return { ...watermark, every, webUrl: cfg.webUrl };
 }
 

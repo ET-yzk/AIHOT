@@ -6,6 +6,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WorkOptions } from "pg-boss";
 import type { z } from "zod";
 import type { MentionTarget } from "@aihot/contracts/mentions";
+import type {
+  AdminSourceTableQuery,
+  AdminSourceTableRefreshInput,
+  AdminSourceTableRefreshResult,
+  AdminSourceTableResponse,
+  AdminSourceTableSchedule,
+  AdminSourceTableScheduleInput,
+  BeforeJson,
+} from "@aihot/contracts/admin";
 import type { Brand } from "@aihot/contracts/site";
 import type { Db } from "./db.ts";
 import { engineL0Routes, type L0SnapshotRoute, type PublicCacheScope } from "@aihot/contracts/http-cache";
@@ -24,6 +33,11 @@ export interface Scheduled {
   missed?: "skip" | "once";
   /** Read when the worker starts, after the modules are installed: false removes the schedule; run history remains. */
   when?: () => boolean;
+  /**
+   * 运行时读取生效 cron（每分钟 tick 前读取一次）：合法 cron 启用；null 表示暂停（不触发、不补跑）；
+   * 抛错或非法值保留上一次有效 cron。声明后，静态 `cron` 只作首次启动/回退值。
+   */
+  cronSource?: () => Promise<string | null>;
   /**
    * High-frequency schedules can omit idle `job_runs` rows between periodic heartbeats (ms).
    * Runs that throw, report work (`hasWork`), report an anomaly (`isAnomaly`), or recover always persist.
@@ -250,6 +264,13 @@ export interface Previewer {
  */
 export type TableRetentionClass = "bounded" | "core" | "pending_removal";
 
+/** 法规信源后台管理台的数据读写插槽（modules/source-table/admin.ts 实现，apps/api 经 serverModules 读取）。 */
+export interface SourceTableAdmin {
+  overview(query: AdminSourceTableQuery): Promise<BeforeJson<AdminSourceTableResponse>>;
+  saveSchedule(input: AdminSourceTableScheduleInput, actor: string): Promise<BeforeJson<AdminSourceTableSchedule>>;
+  requestRefresh(input: AdminSourceTableRefreshInput, actor: string): Promise<BeforeJson<AdminSourceTableRefreshResult>>;
+}
+
 export interface ServerModule {
   /** Its folder under modules/. */
   name: string;
@@ -340,6 +361,8 @@ export interface ServerModule {
   mentions?: () => Promise<MentionTarget[]>;
   /** Job queues of its own (jobs/queue.ts). */
   queues?: ModuleQueue[];
+  /** 法规信源管理台：概览查询、日程保存与手动刷新（/admin/source-table）。 */
+  sourceTableAdmin?: SourceTableAdmin;
   /** Follow-ups (level later), after the engine's (operations/alerts.ts). */
   followUps?: (now: number) => Promise<FollowUp[]>;
   /** Reminder for the person behind a JSON request; the first module returning one supplies it. */

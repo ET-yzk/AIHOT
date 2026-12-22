@@ -4,7 +4,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "@aihot/backend/config";
 import type { ServerModule } from "@aihot/backend/modules";
+import { sourceTableAdmin } from "./admin.ts";
 import { listRows, loadInterpretation, loadMedia, loadRow, type InterpretationKind, type ListQuery, type PageSize } from "./read.ts";
+import { REFRESH_QUEUE } from "./refresh.ts";
+import { effectiveCronForScheduler } from "./schedule.ts";
 import { syncSourceTable } from "./sync.ts";
 
 const CACHE = "public, max-age=60, stale-while-revalidate=300";
@@ -88,13 +91,16 @@ function registerRoutes(app: FastifyInstance) {
 export default {
   name: "source-table",
   http: registerRoutes,
+  queues: [REFRESH_QUEUE],
+  sourceTableAdmin,
   schedules: [
     {
       name: "source-table.sync",
       cron: config.sourceTableSyncCron,
+      // Effective cron is read every tick from settings['source_table.schedule'] (admin) or the env
+      // default; null (paused or deployment-level disabled) stops automatic runs without restarting.
+      cronSource: () => effectiveCronForScheduler(),
       run: () => syncSourceTable(),
-      // Off by default: false removes the schedule and its queue when the worker starts.
-      when: () => config.sourceTableSyncEnabled,
       missed: "skip",
     },
   ],

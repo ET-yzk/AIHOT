@@ -634,9 +634,9 @@ async function syncDocComments(client: FeishuClient, url: string, documentId: st
   });
 }
 
-async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef): Promise<void> {
-  const [cached] = await sql<{ revision_id: string | null; content_html: string | null }[]>`
-    SELECT revision_id, content_html FROM source_table_docs WHERE url = ${url}`;
+async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef, force = false): Promise<{ skippedBody: boolean }> {
+  const [cached] = await sql<{ revision_id: string | null; content_html: string | null; error: string | null }[]>`
+    SELECT revision_id, content_html, error FROM source_table_docs WHERE url = ${url}`;
   const { documentId, revisionId, title } = await resolveDocument(client, ref);
   // 标题拿到就先落库：后面抓块失败也能在列表显示文档名，且不用空值覆盖已有标题。
   await sql`
@@ -649,7 +649,11 @@ async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef):
   } catch {
     // 评论只是阅读页的补充信息，失败保留上一轮结果。
   }
-  if (cached?.content_html && cached.revision_id === revisionId) return;
+  // 未强制重抓且 revision 未变、上次也没有 error 时跳过正文；上次失败即使 revision 相同也重试正文（自愈）。
+  if (!force && !cached?.error && cached?.content_html && cached.revision_id === revisionId) {
+    await sql`UPDATE source_table_docs SET attempted_at = now(), error = NULL WHERE url = ${url}`;
+    return { skippedBody: true };
+  }
   const blocks = await fetchBlocks(client, documentId, revisionId);
   const imageUrls = await downloadImages(client, blocks);
   const rawHtml = convertBlocksToHtml(blocks, imageUrls, url);
@@ -662,38 +666,76 @@ async function syncOneDoc(client: FeishuClient, url: string, ref: FeishuDocRef):
     ON CONFLICT (url) DO UPDATE SET title = COALESCE(EXCLUDED.title, source_table_docs.title),
       revision_id = EXCLUDED.revision_id, content_html = EXCLUDED.content_html,
       synced_at = EXCLUDED.synced_at, attempted_at = EXCLUDED.attempted_at, error = NULL`;
+  return { skippedBody: false };
+}
+
+export interface DocSyncResult {
+  url: string;
+  ok: boolean;
+  skippedBody?: boolean;
+  error?: string;
+}
+
+export interface DocBatchSyncOptions extends DocSyncOptions {
+  /** 忽略 revision 缓存，重新抓取正文与图片。 */
+  force?: boolean;
+  /** 每处理完一篇（成功或失败）调用一次，done 从 1 到 total。 */
+  onProgress?: (done: number, total: number) => void | Promise<void>;
 }
 
 /**
  * 同步一批解读文档链接。逐个串行，任一份失败只写入 source_table_docs.error，旧快照保留；
- * 不支持的链接不发请求，直接记为不支持。
+ * 不支持的链接不发请求，直接记为失败结果。只处理传入的 URLs，去重并保持顺序。
  */
-export async function syncInterpretationDocs(urls: string[], options: DocSyncOptions = {}): Promise<{ processed: number; failed: number }> {
-  const unique = [...new Set(urls.map((url) => url.trim()).filter((url) => /^https?:\/\//i.test(url)))];
-  if (unique.length === 0) return { processed: 0, failed: 0 };
+export async function syncInterpretationDocs(
+  urls: string[],
+  options: DocBatchSyncOptions = {},
+): Promise<{ processed: number; failed: number; results: DocSyncResult[] }> {
+  const unique = [...new Set(urls.map((url) => url.trim()).filter((url) => url !== ""))];
+  const results: DocSyncResult[] = [];
+  if (unique.length === 0) return { processed: 0, failed: 0, results };
   const doFetch = options.fetch ?? fetch;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const gapMs = options.requestGapMs ?? REQUEST_GAP_MS;
+  const force = options.force === true;
   let token: string | null = options.token ?? null;
   let client: FeishuClient | null = null;
   let processed = 0;
   let failed = 0;
+  let done = 0;
+  const total = unique.length;
+  const reportProgress = async () => {
+    done++;
+    if (!options.onProgress) return;
+    try {
+      await options.onProgress(done, total);
+    } catch {
+      // 进度上报是尽力而为，不影响文档同步结果。
+    }
+  };
   for (const url of unique) {
     try {
       const ref = parseFeishuDocUrl(url);
       if (!ref) {
-        await recordDocFailure(url, "不支持的链接：只同步飞书 docx / wiki 文档");
+        const error = "不支持的链接：只同步飞书 docx / wiki 文档";
+        await recordDocFailure(url, error);
         failed++;
+        results.push({ url, ok: false, error });
+        await reportProgress();
         continue;
       }
       if (!token) token = await tenantToken({ fetch: doFetch });
       client ??= new FeishuClient(token, doFetch, gapMs, sleep);
-      await syncOneDoc(client, url, ref);
+      const outcome = await syncOneDoc(client, url, ref, force);
       processed++;
+      results.push({ url, ok: true, ...(outcome.skippedBody ? { skippedBody: true } : {}) });
     } catch (error) {
+      const text = message(error);
       failed++;
-      await recordDocFailure(url, message(error)).catch(() => {});
+      await recordDocFailure(url, text).catch(() => {});
+      results.push({ url, ok: false, error: text.slice(0, 500) });
     }
+    await reportProgress();
   }
-  return { processed, failed };
+  return { processed, failed, results };
 }

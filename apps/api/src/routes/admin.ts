@@ -2,8 +2,9 @@
 // Every route goes through adminHandler (session + CSRF); manual changes are audited in the modules.
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { AdminMe, AdminSourceUpdate } from "@aihot/contracts/admin";
+import type { AdminMe, AdminSourceTableQuery, AdminSourceUpdate } from "@aihot/contracts/admin";
 import { actorOf } from "@aihot/backend/admin/auth";
+import { serverModules } from "@aihot/backend/modules";
 import { navCounts } from "@aihot/backend/admin/navigation";
 import { listAudit } from "@aihot/backend/audit";
 import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@aihot/backend/admin/selectbench";
@@ -150,6 +151,35 @@ export function registerAdmin(app: FastifyInstance) {
       .type("application/x-ndjson; charset=utf-8")
       .header("content-disposition", `attachment; filename="gold-${split ?? "all"}.jsonl"`)
       .send(rows.length ? `${rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "");
+  }));
+
+  // 法规信源管理台（模块插槽 sourceTableAdmin；未安装该模块时 404）
+  const sourceTableAdminSlot = () => serverModules().find((m) => m.sourceTableAdmin)?.sourceTableAdmin ?? null;
+  app.get("/api/admin/source-table", adminHandler(async (req, reply) => {
+    const slot = sourceTableAdminSlot();
+    if (!slot) return notFound(req, reply);
+    const f = q(req);
+    const interpretation = f.interpretation === "all" || f.interpretation === "none" || f.interpretation === "regulation" || f.interpretation === "business"
+      ? f.interpretation
+      : undefined;
+    const query: AdminSourceTableQuery = {
+      q: f.q ? f.q.slice(0, 120) : undefined,
+      region: f.region ? f.region.slice(0, 120) : undefined,
+      interpretation,
+      page: clampedInt(f.page, 1, 10_000, 1),
+      runPage: clampedInt(f.runPage, 1, 10_000, 1),
+    };
+    return slot.overview(query);
+  }));
+  app.put("/api/admin/source-table/schedule", adminHandler(async (req, reply, admin) => {
+    const slot = sourceTableAdminSlot();
+    if (!slot) return notFound(req, reply);
+    return slot.saveSchedule(body(req) as never, actorOf(admin));
+  }));
+  app.post("/api/admin/source-table/refresh", adminHandler(async (req, reply, admin) => {
+    const slot = sourceTableAdminSlot();
+    if (!slot) return notFound(req, reply);
+    return slot.requestRefresh(body(req) as never, actorOf(admin));
   }));
 
   // Attention counts for the navigation, and the audit trail.

@@ -24,9 +24,9 @@ export function AdminPage({ title, subtitle, actions, children }: { title: React
 /** Inside a scrollable card, tables scroll within it under a sticky header. */
 const InScrollCard = createContext(false);
 
-export function Card({ title, right, children, className = "", pad = true, scrollable = false }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; pad?: boolean; scrollable?: boolean }) {
+export function Card({ title, right, children, className = "", pad = true, scrollable = false, fill = false }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; pad?: boolean; scrollable?: boolean; fill?: boolean }) {
   return (
-    <section className={`rounded-panel bg-surface ring-1 ring-line ${scrollable ? "flex max-h-120 min-h-0 min-w-0 flex-col" : ""} ${className}`}>
+    <section className={`rounded-panel bg-surface ring-1 ring-line ${scrollable ? `flex min-h-0 min-w-0 flex-col ${fill ? "h-full" : "max-h-120"}` : ""} ${className}`}>
       {(title || right) && (
         <div className={`flex items-center justify-between gap-3 border-b border-line px-4 py-3 ${scrollable ? "shrink-0" : ""}`}>
           <h2 className="text-ui-body-sm font-semibold text-ink">{title}</h2>

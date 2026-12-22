@@ -22,7 +22,9 @@
 
 五份文档 + Demo 已完成，功能**已于 2026-11-17 实现并上线**（见文末「上线记录」）。红队评审过一轮并把问题修进文档；按你的三条意见改版：详情页内容在前、维护信息折叠成元数据；页脚改成两半（左边同步状态 + 呼吸圆点、右边数据源链接）；总览页 15 条/页分页；同步频率 6 小时；同步失败不再弹顶部横幅，只在页脚状态处显示。
 
-01/02/04 保留 v1 的需求、设计与决策过程；2026-12 解读字段改版后的当前字段、接口与页面实现以 `03-实现方案.md`（§4.7 / §5 / §12）与代码为准。
+01/02/04 保留 v1 的需求、设计与决策过程；2026-12 解读字段改版后的当前字段、接口与页面实现以 `03-实现方案.md`（§4.7 / §5 / §12）与代码为准；2026-12-22 后台管理台与刷新引擎见 `03-实现方案.md` §13 与 `04-问题记录.md` §1.2。
+
+2026-12-22 已实现 Phase 2 后台管理台（`/admin/source-table`，导航「内容 → 法规信源」）：配置只读展示（App Token 脱敏、缺失只回传变量名）、后台日程覆盖部署默认（必填理由并写审计）、整表/所选行/所选文档手动刷新（单飞互斥、30 分钟超时回收、单次上限 50、文档 force 重抓、失败自愈）、运行历史与活跃任务轮询；后台接口 `GET /api/admin/source-table`、`PUT /api/admin/source-table/schedule`、`POST /api/admin/source-table/refresh`。**尚未部署，生产真实刷新需另行确认后再验收。** 验证命令：`npm run typecheck`、`npm run build -w @aihot/web`、`npm run test:web`，以及 WSL 数据库套件中的 `modules/source-table/tests/{sync,interpretations,api,schedule,refresh,admin}.test.ts`、`tests/{schedule-dynamic-cron,schedule-retirement,architecture,migrations}.test.ts`。
 
 ## 外部依赖（已解除）
 
