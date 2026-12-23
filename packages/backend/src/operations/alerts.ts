@@ -4,15 +4,19 @@
 //   today — money at risk or only the owner can act: sent at once, repeated at most daily, recovery reported.
 //   later — other follow-ups: one 09:00 list a day for the agent (the owner's only without one). A source's follow-up is
 //           closed on its own: a fix removes it, and one judged not worth fixing is closed with a reason.
-// A problem that turns more urgent is told at once. One that comes and goes (Finding.settles) recovers only after
-// staying gone that long; back sooner, it is the same incident and nothing new is sent.
+// A problem that turns more urgent is told at once; one with Finding.once is not repeated otherwise. One that comes
+// and goes (Finding.settles) is over only after staying gone that long; back sooner, it is the same incident and
+// nothing new is sent.
+// What nobody here can act on (Finding.tellAfter, a provider's outage) is told once, when it has lasted that long,
+// and its recovery only if it was told.
 // A finding with agentOnly is still now or today, but it only wakes the agent: nothing is sent when it
 // opens, nothing is sent when it clears, and it stays off the 09:00 digest.
 // With an agent taking the alerts (notify/agent.ts), a now or today problem that is not the owner's own
 // (Finding.owner) is handed to the agent instead. The owner hears of it when the same problem is handed over
-// a third time in a day, or when it is still open HANDED_MS after the handoff, and from then on as above;
-// an incident the agent judged not a fault (holdAlert) is not told before its hold ends. The agent is not
-// woken for what is the owner's alone (owner "only" or "private"). While the channel to the agent fails, the owner hears everything again.
+// a third time in a day, or when it is still open HANDED_MS after the handoff, with the reminders above but no
+// recovery: ending it was the agent's work, not the owner's. An incident the agent judged not a fault (holdAlert)
+// is not told before its hold ends. The agent is not woken for what is the owner's alone (owner "only" or
+// "private"). While the channel to the agent fails, the owner hears everything again, recoveries included.
 // The shared hub owns serial execution and retry; accepted events are never dispatched again here.
 // Delivery goes through sendAlert (alert webhook or ops chat, internal-chat fallback; off unless FEISHU_INTERNAL_ENABLED).
 import { collectionEnabled, modelCallsEnabled } from "../config.ts";
@@ -20,10 +24,12 @@ import { randomUUID } from "node:crypto";
 import { addDays, beijingAt, beijingDate, beijingDay, beijingStamp, isValidDate } from "@aihot/contracts/time";
 import { ALERTS, EDITION_TIMES } from "@aihot/site";
 import { audit } from "../audit.ts";
+import { NOTHING_TO_JUDGE } from "../content/materials.ts";
 import { sql } from "../db.ts";
 import { agentConfigured, agentTransportFindings, flushAgentEvents, handoffs, wakeAgent, wakeDigest } from "../notify/agent.ts";
 import { duration, formatAlert, formatRecovery, formatReturn, type Finding, type FollowUp, type Level } from "../lib/alerts.ts";
 import { sendAlert } from "../notify/feishu.ts";
+import { wrongFigures } from "../editorial/figures.ts";
 import { stepsOnService } from "../editorial/models.ts";
 import { backupConfigured, lastBackupStatus } from "./backup.ts";
 import { GROUPING_WARN_AFTER_MS, waitingSelectedNews } from "./grouping.ts";
@@ -44,8 +50,13 @@ const HANDED_MS: Record<Exclude<Level, "later">, number> = { now: 3600_000, toda
 const RETURNS = 3;
 const DAY_MS = 86_400_000;
 const LEVEL_RANK: Record<Level, number> = { later: 0, today: 1, now: 2 };
-/** An open problem told at one level that now needs a more urgent one (a provider's fault turning into the site's own). */
-const escalated = (open: AlertEntry, f: Finding) => !!open.level && LEVEL_RANK[f.level] > LEVEL_RANK[open.level];
+/** Something running out that is nearer its end than last told. */
+const nearer = (open: AlertEntry | undefined, f: Finding) => f.stage !== undefined && open?.stage !== undefined && f.stage < open.stage;
+/**
+ * An open problem told at one level that now needs a more urgent one (a provider's fault turning into the site's own),
+ * or that is nearer its end.
+ */
+const escalated = (open: AlertEntry, f: Finding) => (!!open.level && LEVEL_RANK[f.level] > LEVEL_RANK[open.level]) || nearer(open, f);
 
 // Read at call time: only an explicit "true" enables model alerts.
 const modelsOn = modelCallsEnabled;
@@ -65,6 +76,7 @@ type Check = (now: number, open: AlertState) => Promise<FindingWithCoverage[]>;
 const INCIDENT_CHECKS: Check[] = [
   // Readers affected now
   contentCollection,
+  editorialXEmpty,
   sourcesFailing,
   selectedGrouping,
   contentProcessing,
@@ -83,6 +95,7 @@ const ALL_CHECKS: Check[] = [
   ...INCIDENT_CHECKS,
   sourceFollowUps,
   missedHotStories,
+  wrongFigures,
   baiduPushFailing,
   unknownOutcomes,
   waitingQueues,
@@ -140,6 +153,55 @@ async function contentCollection(now: number, open: AlertState): Promise<Finding
 }
 
 /**
+ * Editorial X fetching well and bringing in almost nothing. On 2026-12-05 X changed what its search returns:
+ * every request still succeeded, original posts stopped coming in for a day, and no check noticed, because the
+ * other channels kept the site moving (contentCollection). Articles are counted over half a day against the same
+ * hours of the three weeks before, so the fetch interval and the day of the week do not matter. Replayed on
+ * 2026-11-22..12-22 the count alone was this low twice: that day, and in SocialData's outage of 12-20, when the
+ * fetches themselves failed and sourcesFailing already had it. X only: over a public holiday web pages and
+ * feeds go this quiet by themselves.
+ */
+const X_EMPTY_WINDOW_MS = 12 * 3600_000;
+const X_EMPTY_SHARE = 0.2;
+/** Where half a day usually brings in fewer than this, an empty one can be chance. */
+const X_EMPTY_MIN_USUAL = 10;
+const X_EMPTY_PREFIX = "content.x-empty:";
+
+async function editorialXEmpty(now: number, open: AlertState): Promise<Finding[]> {
+  if (!collectionEnabled()) return [];
+  const at = new Date(now);
+  const from = new Date(now - X_EMPTY_WINDOW_MS);
+  const editorialX = sql`s.kind = 'x_search' AND s.participation_mode = 'editorial'`;
+  const [articles] = await sql<{ recent: number; usual: number }[]>`
+    SELECT max(n) FILTER (WHERE week = 0) AS recent, percentile_disc(0.5) WITHIN GROUP (ORDER BY n) FILTER (WHERE week > 0) AS usual
+    FROM (SELECT week, (SELECT count(*)::int FROM articles a JOIN sources s ON s.id = a.source_id
+        WHERE ${editorialX} AND NOT a.backfill AND a.discovered_at > ${from}::timestamptz - week * interval '7 days'
+          AND a.discovered_at <= ${at}::timestamptz - week * interval '7 days') AS n
+      FROM generate_series(0, 3) AS week) counted`;
+  const { recent, usual } = articles!;
+  if (usual < X_EMPTY_MIN_USUAL || recent >= usual * X_EMPTY_SHARE) return [];
+  const [fetches] = await sql<{ ok: number; total: number }[]>`
+    SELECT count(*) FILTER (WHERE f.status = 'ok')::int AS ok, count(*)::int AS total
+    FROM fetch_runs f JOIN sources s ON s.id = f.source_id
+    WHERE ${editorialX} AND f.status IN ('ok', 'failed') AND f.started_at > ${from} AND f.started_at <= ${at}`;
+  const { ok, total } = fetches!;
+  if (ok * 2 <= total) return [];
+  return [{
+    // The wake's id is the key: one per incident, kept while it is open.
+    key: Object.keys(open).find((key) => key.startsWith(X_EMPTY_PREFIX)) ?? `${X_EMPTY_PREFIX}${at.toISOString()}`,
+    level: "today",
+    agentOnly: true,
+    agentType: "alert.today",
+    title: "X 编辑信源抓取都成功，却几乎没有新内容",
+    impact: "读者看不到这些账号的新内容",
+    heals: "不会，多半是对方改了搜索返回的内容",
+    action: "由运维排查",
+    detail: `近 12 小时编辑类 X 信源只收进 ${recent} 篇，前三周同一时段的中位数是 ${usual} 篇；同期抓取 ${total} 次，成功 ${Math.round((ok / total) * 100)}%。先挑几个账号对照 X 网页，看搜索还返不返回原创帖；查询和解析在 packages/backend/src/sources/x.ts`,
+    settles: X_EMPTY_WINDOW_MS,
+  }];
+}
+
+/**
  * Many sources failing at once points at the site's way out, not at the sources: the site keeps changing
  * with what still works, so the stall above stays quiet. Each enabled source counts by its latest fetch,
  * however long ago: a failing one waits hours before it is fetched again, and collection may be paused or the
@@ -148,7 +210,7 @@ async function contentCollection(now: number, open: AlertState): Promise<Finding
  * at no other time more than 11.5%. Fewer than 50 failing sources are each one's own follow-up.
  * A provider's own server error (`<service> HTTP 5xx:`, receipts.ts assertAccepted) proved the way out works:
  * 2026-11-21 SocialData's search answered 500 for hours while every website fetched, and its X accounts alone
- * were half the sources. Such an outage is told once and then daily. Apply the overall threshold to open the
+ * were half the sources. Such an outage is told once it has lasted a day. Apply the overall threshold to open the
  * incident, then attribute it: when the other failures are below the minimum for a group alert, they stay
  * individual follow-ups and a provider-sized group can explain the incident. On 2026-11-25, 138 SocialData
  * errors and one unrelated timeout out of 922 sources otherwise looked like an outage of our own connection.
@@ -157,15 +219,17 @@ async function contentCollection(now: number, open: AlertState): Promise<Finding
 const FAILING_SHARE = 0.15;
 const FAILING_SOURCES = 50;
 /**
- * A provider's outage comes and goes: 2026-11-21..26 SocialData's alert opened and recovered 15 times (37
- * messages; on 11-24 twelve), the share of failing sources swinging around the threshold. Back within three
- * hours it is the same outage; replayed on those six days the owner would have had about 10 messages.
+ * A provider's outage comes and goes, and nobody here can end it: the owner hears once it has lasted a day, and
+ * back within twelve hours it is the same outage. Replayed on 2026-11-22..12-22, when SocialData kept failing
+ * and coming back, that is one message a long outage and one when it is over; settling after three hours would
+ * have said "recovered" on 11-23 twenty minutes before it failed again.
  */
-const PROVIDER_OUTAGE_SETTLES_MS = 3 * 3600_000;
+const PROVIDER_OUTAGE_SETTLES_MS = 12 * 3600_000;
+const PROVIDER_OUTAGE_TOLD_AFTER_MS = DAY_MS;
 const PROVIDER_ANSWER = "^([a-z_]+) HTTP 5[0-9]{2}:";
 
 async function sourcesFailing(now: number, open: AlertState): Promise<FindingWithCoverage[]> {
-  if (!collectionEnabled() && !open["content.fetch"]) return [];
+  if (!collectionEnabled() && !open["content.fetch"] && !open["content.provider"]) return [];
   const latest = sql`SELECT s.id, r.status, r.error, r.started_at FROM sources s CROSS JOIN LATERAL (
       SELECT status, error, started_at FROM fetch_runs f
       WHERE f.source_id = s.id AND f.status IN ('ok', 'failed') AND f.started_at <= ${new Date(now)}
@@ -195,13 +259,12 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
     since,
   }];
   const providerError = new RegExp(PROVIDER_ANSWER);
-  const providerErrors = errors.filter((e) => providerError.test(e.error));
-  const services = [...new Set(providerErrors.map((e) => e.error.match(providerError)?.[1]).filter((s): s is string => !!s))];
-  const providerSince = new Date(Math.min(...providerErrors.map((e) => e.first.getTime())));
+  const services = [...new Set(errors.map((e) => e.error.match(providerError)?.[1]).filter((s): s is string => !!s))];
   const names = services.map(providerName).join("、");
   const stops = services.map((s) => provider(s)?.stops).filter(Boolean).join("，");
   return [{
-    key: "content.fetch",
+    // Not the key of our own connection failing: each has its own clock, and what was told of one says nothing of the other.
+    key: "content.provider",
     level: "today",
     owner: "only",
     title: `${names} 出故障，${stops || "经它抓取的信源进不来"}`,
@@ -209,7 +272,8 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
     heals: `会，${names} 恢复后按排程重新抓取，这段时间的新内容会晚到`,
     action: "不用处理，是对方的故障；恢复后会再发一条通知",
     detail,
-    since: providerSince,
+    // No `since`: a source still waiting out its backoff may have failed long before the outage.
+    tellAfter: PROVIDER_OUTAGE_TOLD_AFTER_MS,
     settles: PROVIDER_OUTAGE_SETTLES_MS,
     // The provider alert already covers these failures. Other errors and other problems on the same
     // source still need their own follow-up (2026-11-23: 55 copies of a single SocialData outage).
@@ -252,12 +316,15 @@ async function contentProcessing(now: number, open: AlertState): Promise<Finding
   const failedAfter = new Date(detectedAt - 3 * 3600_000);
   const unfinished = sql`(processing_state = 'new' AND discovered_at > ${waitingAfter} AND discovered_at < ${waitingBefore})
     OR (processing_state = 'failed' AND discovered_at > ${failedAfter})`;
-  const [p] = await sql<{ waiting: number; failed: number; oldest: Date | null }[]>`
+  const [p] = await sql<{ waiting: number; failed: number; unreadable: number; oldest: Date | null }[]>`
     SELECT count(*) FILTER (WHERE processing_state = 'new')::int AS waiting,
            count(*) FILTER (WHERE processing_state = 'failed')::int AS failed,
+           count(*) FILTER (WHERE processing_state = 'failed' AND processing_error = ${NOTHING_TO_JUDGE})::int AS unreadable,
            min(discovered_at) FILTER (WHERE processing_state = 'new') AS oldest
     FROM articles WHERE ${unfinished}`;
-  if (p!.waiting < 10 && p!.failed < 20 && !(incident && p!.waiting + p!.failed > 0)) return [];
+  // Many pages unreadable at once are an outage; the odd one (a paywall) may never open, so on its own it
+  // does not keep an incident from closing.
+  if (p!.waiting < 10 && p!.failed < 20 && !(incident && p!.waiting + p!.failed > p!.unreadable)) return [];
   const errors = await sql<{ error: string; n: number }[]>`
     SELECT left(coalesce(processing_error, '（无）'), 120) AS error, count(*)::int AS n FROM articles
     WHERE (${unfinished}) AND processing_error IS NOT NULL
@@ -350,14 +417,15 @@ async function baiduPushFailing(now: number): Promise<FollowUp[]> {
 }
 
 /** What the site's modules find. */
-async function moduleAlerts(now: number): Promise<Finding[]> {
-  const batches = await Promise.all(serverModules().map((m) => (m.alerts ? m.alerts(now) : Promise.resolve([]))));
+async function moduleAlerts(now: number, open: AlertState): Promise<Finding[]> {
+  const keys = new Set(Object.keys(open));
+  const batches = await Promise.all(serverModules().map((m) => (m.alerts ? m.alerts(now, keys) : Promise.resolve([]))));
   return batches.flat();
 }
 
 /**
  * One follow-up per source and problem, so fixing a source removes its own line. A quiet source is left to
- * the weekly report: being slow, or too new to have a rhythm, is nothing anyone can fix, and may never end.
+ * the Monday patrol: being slow, or too new to have a rhythm, is nothing anyone can fix, and may never end.
  */
 async function sourceFollowUps(now: number): Promise<FollowUp[]> {
   if (!collectionEnabled()) return [];
@@ -547,13 +615,16 @@ interface AlertEntry {
   sentAt?: string;
   /** The level last told: a problem that turns more urgent is told at once (escalated). */
   level?: Level;
+  /** Finding.stage last told. */
+  stage?: number;
   /** Finding.settles of the latest finding, and the first round that no longer found it. */
   settles?: number;
   goneAt?: string;
-  agentOnly?: true;
   privateOwner?: true;
   privateNotice?: PrivateNotice;
   handedAt?: string;
+  /** The owner was last told of it as the agent's to end. */
+  agentHas?: boolean;
 }
 type AlertState = Record<string, AlertEntry>;
 
@@ -698,8 +769,15 @@ export async function checkAlerts(now = Date.now()) {
     }
     if (f.agentOnly) {
       const since = open?.since ?? (f.since ?? new Date(now)).toISOString();
-      state[f.key] = { title: f.title, since, agentOnly: true };
+      state[f.key] = { title: f.title, since };
       continue;
+    }
+    if (f.tellAfter) {
+      const entry = open ?? { title: f.title, since: new Date(now).toISOString() };
+      if (entry.sentAt || now - Date.parse(entry.since) < f.tellAfter) {
+        state[f.key] = entry;
+        continue;
+      }
     }
     if (handing && !f.owner && !open?.sentAt) {
       const handedAt = open?.handedAt ?? new Date(now).toISOString();
@@ -719,7 +797,7 @@ export async function checkAlerts(now = Date.now()) {
       }
     }
     const accountRefusal = f.key.startsWith(REFUSED_PREFIX) && open?.title === ACCESS_TITLE && f.title !== ACCESS_TITLE;
-    if (open?.sentAt && now - Date.parse(open.sentAt) <= REPEAT_MS[f.level] && !escalated(open, f) && !accountRefusal) continue;
+    if (open?.sentAt && (f.once || now - Date.parse(open.sentAt) <= REPEAT_MS[f.level]) && !escalated(open, f) && !accountRefusal) continue;
     const since = open ? new Date(open.since) : (f.since ?? new Date(now));
     // Claim AI was notified only after the hub actually accepts this incident's wake; persist the occurrence
     // timestamp first so a failed owner send or crash after waking cannot mint a second incident ID on retry.
@@ -733,19 +811,21 @@ export async function checkAlerts(now = Date.now()) {
       woken = await wakeAgent({ ...f, since }, now);
     }
     // A problem the agent has had and not closed: the owner learns it is the agent's, and for how long.
-    const shown = handing && !f.owner && open?.handedAt
-      ? { ...f, heals: `AI 接手 ${duration(now - Date.parse(open.handedAt))} 还没解决`, action: "问问 AI 卡在哪了；需要你动手的它会说明" }
+    const agentHas = handing && !f.owner && !!open?.handedAt;
+    const shown = agentHas
+      ? { ...f, heals: `AI 接手 ${duration(now - Date.parse(open.handedAt!))} 还没解决`, action: "问问 AI 卡在哪了；需要你动手的它会说明，修好后不再另发通知" }
       : woken
         ? { ...f, action: "已自动通知 AI 排查处理，修不好或要你拍板时会再找你；恢复后会再发一条通知" }
         : f;
-    const msg = formatAlert(shown, since, now, !!open?.sentAt);
-    const entry = { ...open, title: f.title, since: since.toISOString() };
+    // Nearer its end is news, not the first notice repeated: used up just now has not lasted a week.
+    const msg = nearer(open, f) ? formatAlert(shown, new Date(now), now) : formatAlert(shown, since, now, !!open?.sentAt);
+    const entry = { ...open, title: f.title, since: since.toISOString(), stage: f.stage };
     if (f.owner === "private") {
       await tellPrivate(f.key, { ...entry, privateOwner: true }, msg);
       continue;
     }
     await sendAlert(msg.title, msg.lines);
-    state[f.key] = { ...entry, sentAt: new Date(now).toISOString(), level: f.level };
+    state[f.key] = { ...entry, sentAt: new Date(now).toISOString(), level: f.level, agentHas };
     sent.push(f.key);
   }
   for (const f of all) {
@@ -761,16 +841,16 @@ export async function checkAlerts(now = Date.now()) {
   sent.push(...dailies.sent);
   for (const [key, open] of Object.entries(state)) {
     if (found.has(key) || dailies.missing.has(key) || open.privateNotice) continue;
-    // An agent-only incident was never told to the owner, so clearing it stays quiet too.
-    if (open.agentOnly || !open.sentAt) {
-      delete state[key];
-      continue;
-    }
     // Gone for less than its settling time, counted from the first round that no longer found it: it may
-    // come back as the same incident, so nothing is told yet.
+    // come back as the same incident, told or not.
     const goneAt = open.settles ? Date.parse(open.goneAt ?? new Date(now).toISOString()) : null;
     if (goneAt !== null && now - goneAt < open.settles!) {
       state[key] = { ...open, goneAt: new Date(goneAt).toISOString() };
+      continue;
+    }
+    // Never told to the owner, or told as the agent's to end: clearing it stays quiet too.
+    if (!open.sentAt || open.agentHas) {
+      delete state[key];
       continue;
     }
     const msg = formatRecovery(open.title, new Date(open.since), goneAt ?? now);

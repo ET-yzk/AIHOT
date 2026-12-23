@@ -203,11 +203,11 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
   const method = String(c.method ?? "GET").toUpperCase();
   let text: string;
   let validator: ListingValidator | null = null;
-  const itemsPath = c.itemsPath || c.jsonKey || undefined;
+  const paths = Array.isArray(c.itemsPath) ? c.itemsPath : [c.itemsPath || c.jsonKey || undefined];
   // A Jina read is paid: one request per attempt, so only the direct reads are worth repeating.
   const retryNullItems = !url.startsWith(JINA_PREFIX);
   let data: unknown;
-  let items: unknown;
+  let items: unknown[] = [];
   for (let attempt = 1; ; attempt++) {
     // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
     if (embedded && url.startsWith(JINA_PREFIX)) {
@@ -240,12 +240,21 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
         throw new FetchError("response is not JSON");
       }
     }
-    items = itemsPath ? getPath(data, itemsPath) : data;
-    if (c.itemsObjectValues && items && typeof items === "object" && !Array.isArray(items)) items = Object.values(items);
-    if (!retryNullItems || items !== null || attempt >= NULL_ITEMS_ATTEMPTS) break;
+    const lists = paths.map((path) => {
+      let list = path ? getPath(data, path) : data;
+      if (c.itemsObjectValues && list && typeof list === "object" && !Array.isArray(list)) list = Object.values(list);
+      return list;
+    });
+    // A single path answering null is an upstream hiccup (MIIT); read again before failing the source.
+    if (!retryNullItems || lists.some((list) => list !== null) || attempt >= NULL_ITEMS_ATTEMPTS) {
+      items = lists.flatMap((list, i) => {
+        if (!Array.isArray(list)) throw new FetchError(notAnArray(data, list, paths[i]));
+        return list;
+      });
+      break;
+    }
     await delay(NULL_ITEMS_RETRY_MS);
   }
-  if (!Array.isArray(items)) throw new FetchError(notAnArray(data, items, itemsPath));
 
   const out: Candidate[] = [];
   for (const item of items) {

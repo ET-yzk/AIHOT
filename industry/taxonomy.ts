@@ -124,8 +124,9 @@ export const TAG_DISPLAY: Readonly<Record<string, string | null>> = {};
  */
 export const PUBLIC_CATEGORY_FOLDS: Readonly<Record<string, readonly string[]>> = {};
 
-/** 日报里"新发布"一节的筛选条件；车载行业没有与 AI 模型发布对等的概念，暂不启用。 */
-export const RELEASE: { category: string; tag: string; unit: string } | null = null;
+/** 日报里"新发布"一节的筛选条件；车载行业没有与 AI 模型发布对等的概念，暂不启用。
+ *  leadCategory 是上游给这类发布配的领头分类（可选），本站 RELEASE 为 null，不参与对齐。 */
+export const RELEASE: { category: string; tag: string; unit: string; leadCategory?: string } | null = null;
 
 /** 模型抽取时忽略的常见缩写，避免误匹配为标签。 */
 export const PLAIN_TERMS: readonly string[] = ["ota", "adas", "ncap", "gb", "ev", "bev", "mpv", "suv"];

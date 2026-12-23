@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { beijingDate } from "@aihot/contracts/time";
 import { isLocalStorageEvent, readJson, readRaw, writeRaw } from "./browser-storage.ts";
 import { L, pagePath, type Phrase } from "./i18n.ts";
+import { watchMediaQuery } from "./media-query.ts";
 
 export const KEYS = {
   starred: "aihot-starred-items",
@@ -290,7 +291,7 @@ export function applyTheme(theme: "light" | "dark", followsSystem: boolean) {
   document.documentElement.setAttribute("data-theme", theme);
   // The two theme-color tags answer the system scheme; a chosen theme sets both to its own colour.
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    const scheme = meta.media.includes("dark") ? "dark" : "light";
+    const scheme = meta.getAttribute("media")?.includes("dark") ? "dark" : "light";
     meta.content = followsSystem ? THEME_COLOR[scheme] : THEME_COLOR[theme];
   }
 }
@@ -317,8 +318,7 @@ export function useAppearanceSync() {
       return;
     }
     const onChange = () => applyTheme(query.matches ? "dark" : "light", true);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
+    return watchMediaQuery(query, onChange);
   }, [pref]);
 }
 

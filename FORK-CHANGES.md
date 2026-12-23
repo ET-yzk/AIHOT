@@ -9,6 +9,32 @@
 
 ---
 
+## 2026-12-23 · 第十三次合并：上游 `a15073f`（浏览器兼容、提取与告警可靠性、数字校对、缓存内存泄漏）
+
+同步方式同前：`git fetch upstream --prune` → 本地 `main` ff 到 `a15073f` → 独立 worktree 上 `git merge --no-ff main`，回滚锚点 `pre-sync-20261223-dev`（`c06f33f`）。范围 **36 个上游提交、99 个文件、+2553/−632**；无数据库迁移、无新增环境变量；新增依赖 `web-streams-polyfill@4.5.1`（`apps/web/package.json` 与 lock）。冲突 18 个：16 个内容冲突 + 2 个修改/删除（`tests/stories-topics-geo.standalone.test.ts`、`tests/worker-performance.standalone.test.ts` 维持本站已删除）。冲突文件统一以 LF 写入，避免本站旧 CRLF blob 与上游 LF 整文件对撞。
+
+| 编号 | 冲突 | 取谁 | 理由 |
+|---|---|---|---|
+| D1 | `apps/worker/src/schedules.ts` | 上游结构 + 本站语义 | 收 `ops.weekly`/`sendWeekly`，删 `reports.source-health`；保留本站 `sources.mp-reconcile`、`linkRelatedStories` 从 `events/consolidate`、`content.sweep` 直接 `sweepUnprocessed` |
+| D2 | `industry/taxonomy.ts` | 本站 | 整包保留车载法规行业；`RELEASE` 仍为 `null`，仅类型补可选 `leadCategory?: string` 供上游 `edition.ts` 引用 |
+| D3 | `packages/backend/src/reports/edition.ts` | 并集 | 保留本站 BR-22 权威源补漏、`fetchRunsInWindow` 安静日判据；对齐改为上游 `RELEASE?.leadCategory` 通用写法 |
+| D4 | `packages/backend/src/editorial/analyze.ts` | 上游新逻辑 + 本站模型路由 | 收 `STANDING_ALLOWANCE`、`mendCopy`/`mendFigures`/`checkCopy`、`waitsForPage` 的 `unconfirmed` 分支；`mendWording` 用 `modelRoute("wording")`，`mendFigures` 用写稿模型 `w.model` 并补 `fallbackModelFor` 主备；保留 `LLM_TIMEOUT_MS` 默认超时、去掉 `ownerOnly` 过滤、`route.model` 回执 |
+| D5 | `packages/backend/src/editorial/models.ts` | 并集 | 收上游 `understand` 的 `mend_figures` 用途；保留本站 `groupReview` 能力 |
+| D6 | `packages/backend/src/jobs/content.ts` | 并集 | 收上游 `failIfNothingToJudge`/`NOTHING_TO_JUDGE`（无可判材料判失败、抓取错误保留原文）；保留本站 `BudgetExceededError` 转等待且不耗 attempt |
+| D7 | `packages/backend/src/content/extract.ts` | 上游结构 + 本站预算 | 收 `PageFindings.menuOnly`（菜单页不走付费兜底）；继续不吞 `BudgetExceededError`，交 worker 按 provider 窗口重试 |
+| D8 | `packages/backend/src/lib/http-fetch.ts` | 并集 | 收 `ResponseTooLargeError`；保留本站 `internalTarget`/`INTERNAL_EGRESS_ALLOW` 内网白名单与 `canSwitch` 判定 |
+| D9 | `packages/backend/src/modules.ts` | 并集 | 保留本站 `sourceTableAdmin`/`reportBlocks`/`cronSource`；收上游 `articleChanged.materialRevision`、`ServerErrorEvent` 的 `web`、`alerts(now, open?)`、`sourceHealth`→`weekly` 钩子改名 |
+| D10 | `packages/backend/src/operations/alerts.ts` | 上游整版 + 本站一行 | 收上游 X 空内容告警、服务商 `tellAfter`、`stage` 分级提醒、`copy.figures`；保留 `PROVIDERS.dajiala` |
+| D11 | `packages/backend/src/sources/json-list.ts` | 并集 | 收上游 `itemsPath` 数组多路径 `flatMap` 合并；保留本站 null 结果重试（MIIT，仅单路径 null 时重试）与 `stripInlineTags` 标题清洗 |
+| D12 | 测试 | 本站夹具 + 上游新语义 | `analyze.test.ts` 移植数字校对 3 例、`unconfirmed` 等待/摘要 1 例、已入选 5.5 分容差 1 例（夹具改本站 `regulation` 分类）；`extraction-consistency.test.ts` 移植 3 例并在 `reset()`/renderer 用例重置 Jina 桩与 host circuit；`x-shards.test.ts` 取上游新版并保留本站 URL 前缀围栏用例；`grouping-reliability.test.ts`、`sources.standalone.test.ts` 取本站版，并在后者补回 `ANALYSIS_PURPOSES` 含 `mend_figures` 的断言；2 个已删除测试维持删除 |
+| D13 | `apps/web` | 自动合并 + 1 处夹具 | 保留本站 `prefetchData`、`EmptyState.icon`、安静期 `overview`、收藏 `category`/`tags` 等定制；上游新增的 `navigation-performance` 双斜杠用例把分类 `ai-models` 改为本站 `regulation` |
+
+上游本次还带来：`origin-cache` 预刷新内存泄漏修复、心跳崩溃识别与有序停止、备份 `pg_restore` 全量解包校验、网页 SSR 非 GET/HEAD 直接 405、`ResponseTooLargeError` 下 GIF 超预算标不可用、`itemsPath` 多路径、`menuOnly` 菜单页识别、X 搜索重试/熔断与 10 分钟分片、编辑类 X 空内容告警、`mend-figures.md` 数字校对提示词、已入选重打分 5.5 分容差、旧浏览器 `Array.prototype.at`/`TextEncoderStream`/`MediaQueryList`/`WebStreams` 兼容、hydration 前图片失败回退、窄屏顶栏与反馈截图保留等。
+
+验证（2026-12-23，WSL 镜像 `~/project/AIHOT`）：`npm run typecheck` 0 错；`npm run test:standalone` **377 项（369 过 / 0 红 / 8 跳）**；`npm run build -w @aihot/web` 成功；`npm run test:web` **173 项（168 过 / 0 红 / 5 跳）**；全量 DB 套件 `bash scripts/fork/dbtest.sh --db aihot_test --baseline .data/reds-baseline.txt` **1502 项（1463 过 / 0 红 / 39 跳）**。合并前基线 `pre-sync-20261223-dev` 全量 1471 项 / 1431 过 / 1 红（`tests/backup.test.ts` 120s 超时，属环境性抖动）；合并后该文件通过，无新红。
+
+**未部署、未推送 origin**：仅本地 `dev` 合并提交；`origin/dev` 仍停在 `0c9a04e`，`upstream/main` 已到 `a15073f`。
+
 ## 2026-12-18 · 模型预设改名与去掉 reasoningTokens
 
 按站点要求调整 `site/models.ts`（只改站点配置，不涉及上游引擎）：`deepseek-v4-flash-high` 改名为

@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createRequestHandler, type ServerBuild } from "react-router";
 import { etagMatches, isApiOwned, isPrivatePage } from "@aihot/contracts/http-policy";
-import { logError } from "@aihot/backend/lib/log-error";
+import { notifyServerError } from "@aihot/backend/modules";
 
 const WEB_BUILD_DIR = path.resolve(import.meta.dirname, "../../../web/build");
 const CLIENT_DIR = path.join(WEB_BUILD_DIR, "client");
@@ -55,7 +55,8 @@ export interface WebSsrOptions {
   onSkipAnalytics?: (raw: IncomingMessage) => void;
 }
 
-interface BuiltEntryModule {
+type BuiltEntryModule = ServerBuild["entry"]["module"] & {
+  setWebErrorReporter: (report: ((error: unknown, context: { msg: string; method?: string; path?: string; status?: number }) => void) | null) => void;
   setLocalApiTransport?: (transport: LocalApiTransport | null) => void;
   takeMatchedDocument?: (matchId: string) => boolean;
 }
@@ -167,10 +168,13 @@ export async function createWebSsrHandler(
   const transport = options.apiTransport === undefined ? createInjectTransport(app) : options.apiTransport;
   activeTransport = transport;
   entry.setLocalApiTransport?.(transport);
+  entry.setWebErrorReporter((error, { msg, method, path, status }) =>
+    notifyServerError({ source: "web", phase: "request", error, msg, method, path, status }));
   app.addHook("onClose", async () => {
     if (activeTransport === transport) {
       activeTransport = null;
       entry.setLocalApiTransport?.(null);
+      entry.setWebErrorReporter(null);
     }
   });
 
@@ -211,8 +215,17 @@ export async function createWebSsrHandler(
     }
 
     const method = req.method.toUpperCase();
-    const reading = method === "GET" || method === "HEAD";
-    if (reading && rawPathname.includes(".") && await serveStatic(rawPathname, method, req, reply)) {
+    // All site writes are registered API routes. The web fallback only serves reads, so
+    // refuse other methods before the router can report a rejected form action as a crash.
+    if (method !== "GET" && method !== "HEAD") {
+      options.onSkipAnalytics?.(req.raw);
+      if (rawPathname.endsWith(".data")) reply.header("X-Robots-Tag", "noindex");
+      return reply.code(405).type("text/plain; charset=utf-8")
+        .header("Allow", "GET, HEAD")
+        .header("Cache-Control", "private, no-store")
+        .header("X-Accel-Expires", "0").send("Method not allowed");
+    }
+    if (rawPathname.includes(".") && await serveStatic(rawPathname, method, req, reply)) {
       return reply;
     }
 
@@ -226,7 +239,7 @@ export async function createWebSsrHandler(
       return reply.code(400).type("text/plain; charset=utf-8").header("Cache-Control", "no-store").send("Bad request");
     }
 
-    const publicRead = reading && !isPrivatePage(normalizedPath);
+    const publicRead = !isPrivatePage(normalizedPath);
     if (publicRead && url.pathname.endsWith(".data")) {
       url.searchParams.delete("_routes");
     }
@@ -237,7 +250,7 @@ export async function createWebSsrHandler(
     headers.set("x-aihot-match-id", matchId);
     // Anonymous cacheable public GETs finish independently of the first reader's socket so
     // coalesced followers and origin-cache writes are never aborted by a client disconnect.
-    // Private, cookie/auth-bearing, and non-GET requests abort promptly when the response socket closes.
+    // Private and cookie/auth-bearing requests abort promptly when the response socket closes.
     const sharedPublicGet = publicRead && method === "GET" && !req.headers.cookie && !req.headers.authorization;
     let abortController: AbortController | null = null;
     let onClose: (() => void) | null = null;
@@ -250,16 +263,9 @@ export async function createWebSsrHandler(
     }
 
     try {
-      const hasBody = !reading && req.body !== undefined && req.body !== null;
-      const body = hasBody
-        ? (typeof req.body === "string"
-          ? req.body
-          : Buffer.isBuffer(req.body) ? new Uint8Array(req.body) : JSON.stringify(req.body))
-        : undefined;
       const request = new Request(url.href, {
         method,
         headers,
-        ...(body !== undefined ? { body } : {}),
         ...(abortController ? { signal: abortController.signal } : {}),
       });
 
@@ -348,7 +354,7 @@ export async function createWebSsrHandler(
       return reply.code(200).send(raw);
     } catch (error) {
       if (abortController?.signal.aborted) return reply;
-      logError(error);
+      notifyServerError({ source: "web", phase: "request", error, msg: "web request failed", method: req.method, path: rawPathname, status: 500 });
       req.log.error({ err: error, path: rawPathname.slice(0, 200) }, "web request failed");
       if (reply.sent) return reply;
       return reply.code(500).type("text/plain; charset=utf-8").header("Cache-Control", "no-store").send("Internal error");

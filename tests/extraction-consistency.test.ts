@@ -9,10 +9,10 @@ import http from "node:http";
 import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
-import { extractArticleBody, extractFromUrl, pageRules } from "@aihot/backend/content/extract";
+import { extractArticleBody, extractFromUrl, pageRules, resetJinaFallbackCircuit } from "@aihot/backend/content/extract";
 import { budgetMessage } from "@aihot/backend/providers/receipts";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { NOTHING_TO_JUDGE, upsertMaterial } from "@aihot/backend/content/materials";
+import { getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { queueProcessing, registerExtractionJobs } from "@aihot/backend/jobs/content";
 import { rerun } from "@aihot/backend/admin/content";
 import { fetchDetail } from "@aihot/backend/sources/web-list";
@@ -81,7 +81,7 @@ after(async () => {
   await sql`UPDATE budgets SET per_minute=5,per_hour=50,per_day=300 WHERE service='jina'`;
   page.close(); await new Promise<void>(resolve => jina.close(() => resolve())); await socialdata.close(); await stopBoss(); await closeDb();
 });
-const reset = (count = 1, empty = false) => { presentationHtml = null; hold = { entered: gate(), release: gate(), count, empty }; };
+const reset = (count = 1, empty = false) => { presentationHtml = null; jinaBody = "Too short to extract."; resetJinaFallbackCircuit(); hold = { entered: gate(), release: gate(), count, empty }; };
 const state = async (id: string) => ({ ...(await sql`SELECT title,body_text,body_status,revision,content_hash FROM articles WHERE id=${id}`)[0] });
 
 test("a source can read a text alternate without losing patch lines or mistaking markup for HTML", async () => {
@@ -261,4 +261,61 @@ test("the same article gets its body once the window is free, so the refusal was
   const [saved] = await sql<{ body_status: string; n: number }[]>`SELECT body_status, length(coalesce(body_text,'')) AS n FROM articles WHERE id=${strandedId}`;
   assert.equal(saved!.body_status, "ok");
   assert.ok(saved!.n > 200, `the retried read supplies the real body, not the placeholder: ${saved!.n} chars`);
+});
+
+test("a give-up with nothing to judge on fails the article; an excerpt keeps the graceful degradation", async () => {
+  reset();
+  // Nothing answers this address, and the material has no excerpt: there is nothing to degrade onto.
+  const { articleId } = await upsertMaterial({ sourceId, url: `http://127.0.0.1:1/unreachable-${tag()}`, title: "Unreachable page", via: "fetch" });
+  await sql`UPDATE articles SET processing_attempts = 3, processing_retry_at = NULL WHERE id = ${articleId}`;
+  await queueProcessing(articleId);
+  await registerExtractionJobs(await getBoss());
+  await pollFor(async () => (await sql`SELECT processing_state FROM articles WHERE id=${articleId}`)[0]?.processing_state === "failed", "extraction give-up failure", 12_000);
+  const [failed] = await sql`SELECT processing_state, processing_error, body_status FROM articles WHERE id = ${articleId}`;
+  assert.equal(failed.processing_state, "failed", "nothing to judge on: a failure a requeue can retry");
+  assert.match(failed.processing_error ?? "", /no page body and no excerpt/);
+  assert.equal(failed.body_status, "unconfirmed", "the failed fetch is recorded, and a requeue waits for the page again");
+  // The same give-up with an excerpt to judge on keeps today's behaviour.
+  const { articleId: withSummary } = await upsertMaterial({ sourceId, url: `http://127.0.0.1:1/unreachable-summary-${tag()}`, title: "Unreachable page with summary", excerpt: "A feed summary the article can be judged on.", via: "fetch" });
+  await sql`UPDATE articles SET processing_attempts = 3, processing_retry_at = NULL WHERE id = ${withSummary}`;
+  await queueProcessing(withSummary);
+  await pollFor(async () => (await sql`SELECT body_status FROM articles WHERE id=${withSummary}`)[0]?.body_status === "unconfirmed", "extraction give-up with summary", 12_000);
+  const [degraded] = await sql`SELECT processing_state, body_status FROM articles WHERE id = ${withSummary}`;
+  assert.deepEqual({ ...degraded }, { processing_state: "new", body_status: "unconfirmed" });
+});
+
+test("a post no one judges is recorded without a page, not failed", async () => {
+  const signals = `${sourceId}-signals`;
+  await sql`INSERT INTO sources(id,name,kind,participation_mode) VALUES (${signals},'Discussion','rss','hot_signal')`;
+  const { articleId } = await upsertMaterial({ sourceId: signals, url: `http://127.0.0.1:1/unreachable-${tag()}`, title: "Only a title", via: "fetch" });
+  await registerExtractionJobs(await getBoss());
+  await queueProcessing(articleId, { step: "extract" });
+  const next = () => sql`SELECT 1 FROM pgboss.job WHERE name=${QUEUES.groupSignal} AND singleton_key=${articleId}`;
+  await pollFor(async () => (await next()).length > 0, "the post goes on to grouping", 12_000);
+  const [row] = await sql`SELECT processing_state, processing_error, body_status FROM articles WHERE id = ${articleId}`;
+  assert.deepEqual({ ...row }, { processing_state: "new", processing_error: null, body_status: "unconfirmed" });
+});
+
+test("a give-up after the renderer broke keeps the renderer's error", async () => {
+  resetJinaFallbackCircuit();
+  const jina = await stub(async () => new Reply(500, { error: "renderer down" }));
+  const before = process.env.JINA_BASE_URL;
+  process.env.JINA_BASE_URL = jina.url;
+  await sql`UPDATE budgets SET per_minute=1000,per_hour=1000,per_day=1000 WHERE service='jina'`;
+  try {
+    const { articleId } = await upsertMaterial({ sourceId, url: `http://127.0.0.1:1/renderer-${tag()}`, title: "Renderer down", via: "fetch" });
+    await sql`UPDATE articles SET processing_attempts = 2 WHERE id = ${articleId}`;
+    await registerExtractionJobs(await getBoss());
+    await queueProcessing(articleId);
+    const row = async () => (await sql`SELECT processing_state, processing_error FROM articles WHERE id = ${articleId}`)[0]!;
+    await pollFor(async () => (await row()).processing_state === "failed", "the last failed attempt", 12_000);
+    const { processing_error: error } = await row();
+    assert.match(error, /^extract: .*jina/i);
+    assert.notEqual(error, NOTHING_TO_JUDGE);
+  } finally {
+    if (before === undefined) delete process.env.JINA_BASE_URL;
+    else process.env.JINA_BASE_URL = before;
+    await sql`UPDATE budgets SET per_minute=0,per_hour=0,per_day=0 WHERE service='jina'`;
+    await jina.close();
+  }
 });
