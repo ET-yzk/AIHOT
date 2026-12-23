@@ -20,6 +20,8 @@ export interface NavItem {
   changelog?: boolean;
   /** Keep crawlers from wasting budget on utility/disallowed entries (e.g. /starred, /feedback). */
   nofollow?: boolean;
+  /** The page's clientLoader picks its own landing view (e.g. /sources restoring saved filters): skip its data prefetch. */
+  prefetchData?: boolean;
 }
 
 /** A sidebar section; one without a title sits apart by a line (the last one: "更多" there would name the 更多 menu below it). */

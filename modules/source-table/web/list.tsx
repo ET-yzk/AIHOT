@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLoaderData, useNavigate, useNavigation, useSearchParams } from "react-router";
+import { Link, redirect, useLoaderData, useNavigate, useNavigation, useSearchParams, type ClientLoaderFunctionArgs } from "react-router";
 import {
   IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClose, IconFilter, IconInfo, IconSearch,
 } from "../../../apps/web/app/components/icons";
@@ -99,6 +99,36 @@ export async function loader({ request }: { request: Request }) {
   const searchParams = new URL(request.url).searchParams;
   const data = await loadOr404<ListResult>(`/api/site/source-table${apiQueryString(searchParams)}`, { signal: request.signal });
   return cachedPage(60, { data });
+}
+
+type ListLoaderData = Awaited<ReturnType<typeof loader>>;
+// 列表页是否仍挂在当前文档里：同路由内改筛选/重置/后退时，以 URL 为准，不再用本地偏好覆盖。
+let listMounted = false;
+
+/** 裸 /sources 应恢复到的地址；带显式列表参数、无记录或记录为默认时返回 null。 */
+function restoredListPath(searchParams: URLSearchParams): string | null {
+  if (hasExplicitListParams(searchParams)) return null;
+  const stored = readSourceListState();
+  if (!stored || isDefaultSourceListState(stored)) return null;
+  const next = listStateToSearchParams(stored);
+  for (const [key, value] of searchParams) {
+    if (!isKnownListParam(key)) next.append(key, value);
+  }
+  const query = next.toString();
+  return `/sources${query ? `?${query}` : ""}`;
+}
+
+/**
+ * 从其他路由（侧边栏、详情页返回等）进入裸 /sources 时，在请求默认 loader 之前直接重定向到上次视图，
+ * 避免先加载默认列表再跳转的无效请求与闪烁；列表页内部导航由 listMounted 放行。
+ */
+export async function clientLoader({ request, serverLoader }: ClientLoaderFunctionArgs) {
+  if (!listMounted) {
+    const target = restoredListPath(new URL(request.url).searchParams);
+    // 重定向发生在历史写入之前，这里 push 的只有恢复后的地址，后退会回到来源页。
+    if (target) throw redirect(target);
+  }
+  return serverLoader<ListLoaderData>();
 }
 
 export function meta() {
@@ -409,6 +439,12 @@ export default function SourceTablePage() {
   const scroller = useRef<HTMLDivElement>(null);
   const restoredRef = useRef(false);
   const pendingRestoreRef = useRef(false);
+  useEffect(() => {
+    listMounted = true;
+    return () => {
+      listMounted = false;
+    };
+  }, []);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scrollState, setScrollState] = useState({ bottom: false, track: 0, thumbHeight: 0, thumbTop: 0 });
   useDismiss(advanced, () => {
@@ -477,18 +513,11 @@ export default function SourceTablePage() {
     }
     if (!restoredRef.current) {
       restoredRef.current = true;
-      if (!hasExplicitListParams(searchParams)) {
-        const stored = readSourceListState();
-        if (stored && !isDefaultSourceListState(stored)) {
-          pendingRestoreRef.current = true;
-          const next = listStateToSearchParams(stored);
-          for (const [key, value] of searchParams) {
-            if (!isKnownListParam(key)) next.append(key, value);
-          }
-          const query = next.toString();
-          navigate(`/sources${query ? `?${query}` : ""}`, { replace: true });
-          return;
-        }
+      const target = restoredListPath(searchParams);
+      if (target) {
+        pendingRestoreRef.current = true;
+        navigate(target, { replace: true });
+        return;
       }
     }
     writeSourceListState(stateFromSearchParams(searchParams));
@@ -548,7 +577,18 @@ export default function SourceTablePage() {
           <PillTabs items={groupItems} active={filters.group} layoutId="source-group" label="业务分组" size="md" />
         </div>
 
-        <form method="get" action="/sources" className="mt-3">
+        <form
+          method="get"
+          action="/sources"
+          className="mt-3"
+          onSubmit={(event) => {
+            // 原生 GET 表单提交会整页刷新；先按实际提交的控件写回存储，避免旧偏好把刚清空的条件带回来。
+            const form = new FormData(event.currentTarget);
+            const params = new URLSearchParams();
+            for (const [key, value] of form.entries()) if (typeof value === "string") params.append(key, value);
+            writeSourceListState(stateFromSearchParams(params));
+          }}
+        >
           {filters.group !== DEFAULT_GROUP && <input type="hidden" name="group" value={filters.group} />}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex min-w-0 flex-1 basis-56 items-center gap-2">

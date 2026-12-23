@@ -1327,3 +1327,54 @@ test("explicit URLs win over saved preferences and damaged storage falls back to
     await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "中国" })).toBeChecked();
   });
 });
+
+test("switching back from another sidebar item restores the saved view without requesting defaults first", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources`);
+    await page.getByRole("link", { name: "ALL", exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("group") === "all");
+    await page.getByRole("radiogroup", { name: "地区" }).getByText("海外", { exact: true }).click();
+    await page.waitForURL((url) => url.searchParams.get("market") === "overseas");
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.market, SOURCE_LIST_PREFS_KEY)).toBe("overseas");
+
+    const nav = page.locator('nav[aria-label="主导航"]:visible');
+    await nav.locator('a[href="/"]').click();
+    await page.waitForURL((url) => url.pathname === "/");
+    await page.waitForLoadState("networkidle");
+    // Drop the HTTP cache of the earlier view so the restored request has to reach the server.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Network.clearBrowserCache");
+    await cdp.detach();
+    const before = listCalls.length;
+    await nav.locator('a[href="/sources"]').click();
+    await page.waitForURL((url) =>
+      url.pathname === "/sources" && url.searchParams.get("group") === "all" && url.searchParams.get("market") === "overseas",
+    );
+    await expect(page.getByRole("radiogroup", { name: "地区" }).getByRole("radio", { name: "海外" })).toBeChecked();
+    await page.waitForLoadState("networkidle");
+    const calls = listCalls.slice(before);
+    assert.deepEqual(calls.map((call) => call.params), [
+      { group: "all", market: "overseas", vehicle: "乘用车" },
+    ], "returning to /sources asks only for the saved view, never the defaults");
+    await page.goBack();
+    await page.waitForURL((url) => url.pathname === "/");
+    assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.market, SOURCE_LIST_PREFS_KEY), "overseas");
+  });
+});
+
+test("submitting the search form with an empty query clears the remembered query", async () => {
+  await withPage(async (page) => {
+    await visit(page, `${origin}/sources?q=${encodeURIComponent("监测")}`);
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.q, SOURCE_LIST_PREFS_KEY)).toBe("监测");
+    const search = page.getByPlaceholder("搜索法规编号、名称、发布机构…");
+    await search.fill("");
+    await search.press("Enter");
+    await page.waitForURL((url) => url.pathname === "/sources" && url.searchParams.get("q") === "");
+    await page.waitForFunction(() => (globalThis as { __reactRouterDataRouter?: { state: { initialized: boolean } } }).__reactRouterDataRouter?.state.initialized);
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.q, SOURCE_LIST_PREFS_KEY)).toBe("");
+    await page.goto(`${origin}/sources/gb-dms-001`);
+    await page.getByRole("link", { name: /返回法规信源/ }).click();
+    await page.waitForURL((url) => url.pathname === "/sources" && url.search === "");
+    await expect(page.getByPlaceholder("搜索法规编号、名称、发布机构…")).toHaveValue("");
+  });
+});

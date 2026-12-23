@@ -10,7 +10,10 @@ import { useLocale } from "../../lib/i18n";
  * of a second, so the page still arrives early; hovering does not prefetch, because a pointer
  * passing over a list rests on far more links than the reader opens.
  */
-export function IntentLink({ onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, ...props }: Omit<LinkProps, "prefetch">) {
+export function IntentLink({ onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, prefetchData = true, ...props }: Omit<LinkProps, "prefetch"> & {
+  /** 路由的 clientLoader 会按浏览器偏好决定落地地址时设为 false：只预取代码，不预取可能被丢弃的数据地址。 */
+  prefetchData?: boolean;
+}) {
   const location = useLocation();
   // A press belongs to the page it was made on: it serves the navigation it starts, and a link that
   // stays on screen (a tab) does not keep prefetching once the reader is somewhere else.
@@ -37,10 +40,10 @@ export function IntentLink({ onPointerDown, onTouchStart, onTouchMove, onTouchEn
     onTouchMove={(e) => { onTouchMove?.(e); cancel(); }}
     onTouchEnd={(e) => { onTouchEnd?.(e); cancel(); }}
     onTouchCancel={(e) => { onTouchCancel?.(e); cancel(); }}
-  />{pressedOn === location.key && <PressedPrefetch to={props.to} />}</>;
+  />{pressedOn === location.key && <PressedPrefetch to={props.to} data={prefetchData} />}</>;
 }
 
-function PressedPrefetch({ to }: Pick<LinkProps, "to">) {
+function PressedPrefetch({ to, data }: Pick<LinkProps, "to"> & { data: boolean }) {
   const location = useLocation();
   // What the link will open: the address Link resolves to in this page's language (lib/link.tsx).
   const href = useHref(localizeTo(to, useLocale()));
@@ -55,6 +58,8 @@ function PressedPrefetch({ to }: Pick<LinkProps, "to">) {
   // mounted here rather than through Link's prop: Link keeps prefetching after the prop is switched
   // off, and would ask that question again about the page its own click has just opened.
   if (!differentPage || hasFreshPage(target)) return null;
+  // 数据地址由目标页的 clientLoader 决定（如列表页恢复上次筛选）：只预取页面模块，不请求裸地址的数据。
+  if (!data) return <PrefetchPageLinks page={href} />;
   const clients = href.startsWith('/') && !href.startsWith('//')
     ? context?.router.match(href)?.filter(m => framework?.manifest.routes[m.route.id]?.hasLoader && framework.manifest.routes[m.route.id]?.hasClientLoader).map(m => m.route.id) ?? []
     : [];

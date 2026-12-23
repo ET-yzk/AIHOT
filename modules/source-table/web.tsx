@@ -6,6 +6,6 @@ export default defineWebModule({
   name: "source-table",
   sidebar: {
     section: "专栏",
-    items: [{ to: "/sources", label: "法规信源", icon: IconTable }],
+    items: [{ to: "/sources", label: "法规信源", icon: IconTable, prefetchData: false }],
   },
 });

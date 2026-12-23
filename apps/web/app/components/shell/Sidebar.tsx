@@ -36,6 +36,7 @@ function SideLink({ item, dot, active }: { item: NavItem; dot: boolean; active: 
   return (
     <IntentLink
       to={item.to}
+      prefetchData={item.prefetchData}
       rel={item.nofollow ? "nofollow" : undefined}
       aria-current={active ? "page" : undefined}
       className={`flex h-10 items-center gap-2.5 rounded-control px-2.5 text-ui-body-sm transition-colors touch:h-11 ${
